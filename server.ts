@@ -7,7 +7,13 @@ import dotenv from 'dotenv';
 import { db, hashPassword, verifyPassword } from './server/db.js';
 import { pingService, pingAllServices, startBackgroundMonitor } from './server/pinger.js';
 import { processAiChat, getExternalToolSchema, getOllamaConfig } from './server/ai.js';
-import { getCoolifyOverview, getCoolifyAppDetailsByUrl, getLocalHostTelemetry } from './server/coolify.js';
+import {
+  getCoolifyOverview,
+  getCoolifyAppDetailsByUrl,
+  getLocalHostTelemetry,
+  validateCoolifyServer,
+  deployCoolifyApp,
+} from './server/coolify.js';
 
 dotenv.config();
 
@@ -529,6 +535,24 @@ app.get('/api/coolify/overview', requireAuth, async (_req: Request, res: Respons
     res.json({ success: true, ...overview });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Error al consultar Coolify' });
+  }
+});
+
+app.post('/api/coolify/servers/:instanceId/validate', requireAuth, requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const result = await validateCoolifyServer(req.params.instanceId);
+    res.json({ success: true, result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al validar servidor' });
+  }
+});
+
+app.post('/api/coolify/apps/:instanceId/:appUuid/deploy', requireAuth, requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const result = await deployCoolifyApp(req.params.instanceId, req.params.appUuid);
+    res.json({ success: true, result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al desplegar aplicación' });
   }
 });
 

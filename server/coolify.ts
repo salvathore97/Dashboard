@@ -148,10 +148,13 @@ export async function getCoolifyOverview() {
 
   const results = await Promise.all(
     instances.map(async (inst) => {
-      const [servers, apps, services] = await Promise.all([
+      const [servers, apps, services, versionRes] = await Promise.all([
         fetchCoolifyJson(inst.url, inst.token, '/api/v1/servers'),
         fetchCoolifyJson(inst.url, inst.token, '/api/v1/applications'),
         fetchCoolifyJson(inst.url, inst.token, '/api/v1/services'),
+        fetch(`${inst.url}/api/v1/version`, { headers: { Authorization: `Bearer ${inst.token}` } })
+          .then((r) => (r.ok ? r.text() : null))
+          .catch(() => null),
       ]);
 
       const srv = Array.isArray(servers) ? servers[0] : null;
@@ -177,7 +180,9 @@ export async function getCoolifyOverview() {
               dockerVersion: settings.docker_version || null,
               composeVersion: settings.compose_version || null,
               pendingUpdates: patch.total_updates ?? 0,
+              updatesList: Array.isArray(patch.updates) ? patch.updates.slice(0, 30) : [],
               rebootRequired: Boolean(patch.reboot_required),
+              coolifyVersion: versionRes ? versionRes.trim() : null,
               sentinelEnabled: Boolean(settings.is_sentinel_enabled),
               sentinelUpdatedAt: srv.sentinel_updated_at || null,
             }
@@ -250,4 +255,32 @@ export async function getCoolifyAppDetailsByUrl(targetUrl: string) {
   }
 
   return null;
+}
+
+export async function validateCoolifyServer(instanceId: string) {
+  const inst = getCoolifyInstances().find((i) => i.id === instanceId);
+  if (!inst) throw new Error('Instancia Coolify no configurada');
+  const servers = await fetchCoolifyJson(inst.url, inst.token, '/api/v1/servers');
+  const srv = Array.isArray(servers) ? servers[0] : null;
+  if (!srv?.uuid) throw new Error('Servidor no encontrado');
+
+  const res = await fetch(`${inst.url}/api/v1/servers/${srv.uuid}/validate`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${inst.token}` },
+  });
+  return res.json().catch(() => ({ message: 'Validación iniciada' }));
+}
+
+export async function deployCoolifyApp(instanceId: string, appUuid: string) {
+  const inst = getCoolifyInstances().find((i) => i.id === instanceId);
+  if (!inst) throw new Error('Instancia Coolify no configurada');
+
+  const res = await fetch(`${inst.url}/api/v1/deploy?uuid=${encodeURIComponent(appUuid)}&force=false`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${inst.token}` },
+  });
+  if (!res.ok) {
+    throw new Error(`Coolify respondió HTTP ${res.status}`);
+  }
+  return res.json().catch(() => ({ message: 'Deploy en cola' }));
 }
