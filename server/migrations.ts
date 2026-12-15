@@ -136,6 +136,30 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 4,
+    name: '004_add_check_config_ssl_pins_and_order',
+    up: (db: SqlDatabase) => {
+      const addColIfMissing = (table: string, col: string, def: string) => {
+        const res = db.exec(`PRAGMA table_info(${table})`);
+        const exists = res[0]?.values?.some((row) => row[1] === col) ?? false;
+        if (!exists) {
+          db.run(`ALTER TABLE ${table} ADD COLUMN ${col} ${def};`);
+        }
+      };
+
+      addColIfMissing('services', 'check_path', "TEXT DEFAULT ''");
+      addColIfMissing('services', 'check_method', "TEXT DEFAULT 'GET'");
+      addColIfMissing('services', 'expected_status_codes', "TEXT DEFAULT '200-399'");
+      addColIfMissing('services', 'latency_threshold_ms', 'INTEGER DEFAULT 1400');
+      addColIfMissing('services', 'is_pinned', 'INTEGER DEFAULT 0');
+      addColIfMissing('services', 'sort_order', 'INTEGER DEFAULT 0');
+      addColIfMissing('services', 'ssl_days_remaining', 'INTEGER DEFAULT NULL');
+      addColIfMissing('services', 'ssl_expires_at', 'TEXT DEFAULT NULL');
+
+      addColIfMissing('folders', 'sort_order', 'INTEGER DEFAULT 0');
+    },
+  },
 ];
 
 /**

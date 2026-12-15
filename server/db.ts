@@ -51,6 +51,14 @@ export interface ServiceRecord {
   created_at: string;
   user_id: string;
   folder_id?: string | null;
+  check_path?: string;
+  check_method?: 'GET' | 'HEAD';
+  expected_status_codes?: string;
+  latency_threshold_ms?: number;
+  is_pinned?: number;
+  sort_order?: number;
+  ssl_days_remaining?: number | null;
+  ssl_expires_at?: string | null;
   history?: CheckHistoryRecord[];
 }
 
@@ -61,6 +69,7 @@ export interface FolderRecord {
   icon: string;
   description: string;
   created_at: string;
+  sort_order?: number;
   service_count?: number;
 }
 
@@ -419,7 +428,7 @@ class DashboardDatabase {
   // Service CRUD operations
   public getServices(): ServiceRecord[] {
     if (!this.db) return [];
-    const stmt = this.db.prepare("SELECT * FROM services ORDER BY created_at DESC");
+    const stmt = this.db.prepare("SELECT * FROM services ORDER BY is_pinned DESC, sort_order ASC, created_at DESC");
     const results: ServiceRecord[] = [];
     while (stmt.step()) {
       results.push(stmt.getAsObject() as unknown as ServiceRecord);
@@ -474,6 +483,11 @@ class DashboardDatabase {
     tags?: string[];
     user_id?: string;
     folder_id?: string | null;
+    check_path?: string;
+    check_method?: 'GET' | 'HEAD';
+    expected_status_codes?: string;
+    latency_threshold_ms?: number;
+    is_pinned?: number;
   }): ServiceRecord {
     if (!this.db) throw new Error('Database not initialized');
     const id = `srv-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -484,14 +498,23 @@ class DashboardDatabase {
     const tags = JSON.stringify(data.tags || []);
     const userId = data.user_id || 'admin';
     const folderId = data.folder_id || null;
+    const checkPath = data.check_path || '';
+    const checkMethod = data.check_method === 'HEAD' ? 'HEAD' : 'GET';
+    const expectedCodes = data.expected_status_codes || '200-399';
+    const latencyThreshold = Number(data.latency_threshold_ms) || 1400;
+    const isPinned = data.is_pinned ? 1 : 0;
 
     this.db.run(
       `INSERT INTO services (
         id, name, url, category, description, icon, tags, status,
         last_status_code, last_response_time_ms, last_checked_at,
-        uptime_percentage, total_checks, successful_checks, created_at, user_id, folder_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'checking', 0, 0, ?, 100.0, 0, 0, ?, ?, ?)`,
-      [id, data.name, data.url, category, description, icon, tags, now, now, userId, folderId]
+        uptime_percentage, total_checks, successful_checks, created_at, user_id, folder_id,
+        check_path, check_method, expected_status_codes, latency_threshold_ms, is_pinned
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'checking', 0, 0, ?, 100.0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id, data.name, data.url, category, description, icon, tags, now, now, userId, folderId,
+        checkPath, checkMethod, expectedCodes, latencyThreshold, isPinned
+      ]
     );
     this.persist();
     return this.getService(id)!;
@@ -519,6 +542,27 @@ class DashboardDatabase {
       fields.push('folder_id = ?');
       values.push(updates.folder_id || null);
     }
+    if (updates.check_path !== undefined) { fields.push('check_path = ?'); values.push(updates.check_path); }
+    if (updates.check_method !== undefined) {
+      fields.push('check_method = ?');
+      values.push(updates.check_method === 'HEAD' ? 'HEAD' : 'GET');
+    }
+    if (updates.expected_status_codes !== undefined) {
+      fields.push('expected_status_codes = ?');
+      values.push(updates.expected_status_codes || '200-399');
+    }
+    if (updates.latency_threshold_ms !== undefined) {
+      fields.push('latency_threshold_ms = ?');
+      values.push(Number(updates.latency_threshold_ms) || 1400);
+    }
+    if (updates.is_pinned !== undefined) {
+      fields.push('is_pinned = ?');
+      values.push(updates.is_pinned ? 1 : 0);
+    }
+    if (updates.sort_order !== undefined) {
+      fields.push('sort_order = ?');
+      values.push(Number(updates.sort_order) || 0);
+    }
 
     if (fields.length === 0) return true;
 
@@ -543,6 +587,8 @@ class DashboardDatabase {
       statusCode: number;
       responseTimeMs: number;
       errorMessage?: string;
+      sslDaysRemaining?: number | null;
+      sslExpiresAt?: string | null;
     },
     persistImmediately = true
   ): void {
@@ -589,7 +635,9 @@ class DashboardDatabase {
         last_checked_at = ?,
         uptime_percentage = ?,
         total_checks = ?,
-        successful_checks = ?
+        successful_checks = ?,
+        ssl_days_remaining = COALESCE(?, ssl_days_remaining),
+        ssl_expires_at = COALESCE(?, ssl_expires_at)
       WHERE id = ?`,
       [
         result.status,
@@ -599,6 +647,8 @@ class DashboardDatabase {
         uptimePercentage,
         totalChecks,
         successfulChecks,
+        result.sslDaysRemaining ?? null,
+        result.sslExpiresAt ?? null,
         serviceId
       ]
     );
@@ -655,7 +705,7 @@ class DashboardDatabase {
       FROM folders f
       LEFT JOIN services s ON s.folder_id = f.id
       GROUP BY f.id
-      ORDER BY f.created_at ASC
+      ORDER BY COALESCE(f.sort_order, 0) ASC, f.created_at ASC
     `);
     const results: FolderRecord[] = [];
     while (stmt.step()) {
@@ -663,6 +713,14 @@ class DashboardDatabase {
     }
     stmt.free();
     return results;
+  }
+
+  public reorderFolders(orderedIds: string[]): void {
+    if (!this.db) return;
+    orderedIds.forEach((id, index) => {
+      this.db!.run("UPDATE folders SET sort_order = ? WHERE id = ?", [index, id]);
+    });
+    this.persist();
   }
 
   public getFolder(id: string): FolderRecord | null {

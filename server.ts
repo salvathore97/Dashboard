@@ -7,6 +7,7 @@ import dotenv from 'dotenv';
 import { db, hashPassword, verifyPassword } from './server/db.js';
 import { pingService, pingAllServices, startBackgroundMonitor } from './server/pinger.js';
 import { processAiChat, getExternalToolSchema, getOllamaConfig } from './server/ai.js';
+import { getCoolifyOverview, getCoolifyAppDetailsByUrl, getLocalHostTelemetry } from './server/coolify.js';
 
 dotenv.config();
 
@@ -344,6 +345,20 @@ app.post('/api/folders', requireAuth, (req: Request, res: Response) => {
   }
 });
 
+app.put('/api/folders/reorder', requireAuth, (req: Request, res: Response) => {
+  try {
+    const { orderedIds } = req.body;
+    if (!Array.isArray(orderedIds)) {
+      res.status(400).json({ error: 'orderedIds debe ser un arreglo' });
+      return;
+    }
+    db.reorderFolders(orderedIds);
+    res.json({ success: true, folders: db.getFolders() });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message });
+  }
+});
+
 app.put('/api/folders/:id', requireAuth, (req: Request, res: Response) => {
   try {
     const { id } = req.params;
@@ -384,7 +399,20 @@ app.get('/api/services', requireAuth, (_req: Request, res: Response) => {
 
 app.post('/api/services', requireAuth, async (req: Request, res: Response) => {
   try {
-    const { name, url, category, description, icon, tags, folder_id } = req.body;
+    const {
+      name,
+      url,
+      category,
+      description,
+      icon,
+      tags,
+      folder_id,
+      check_path,
+      check_method,
+      expected_status_codes,
+      latency_threshold_ms,
+      is_pinned,
+    } = req.body;
     if (!name || !url) {
       res.status(400).json({ error: 'Nombre y URL son campos obligatorios' });
       return;
@@ -398,6 +426,11 @@ app.post('/api/services', requireAuth, async (req: Request, res: Response) => {
       icon,
       tags: Array.isArray(tags) ? tags : [],
       folder_id: folder_id || null,
+      check_path,
+      check_method,
+      expected_status_codes,
+      latency_threshold_ms,
+      is_pinned,
     });
 
     const pingResult = await pingService(newService);
@@ -466,6 +499,36 @@ app.post('/api/services/check-all', requireAuth, async (_req: Request, res: Resp
     res.json({ success: true, results, services, stats });
   } catch (err: any) {
     res.status(500).json({ error: err?.message });
+  }
+});
+
+app.get('/api/services/:id/telemetry', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const service = db.getService(req.params.id);
+    if (!service) {
+      res.status(404).json({ error: 'Servicio no encontrado' });
+      return;
+    }
+    const coolifyApp = await getCoolifyAppDetailsByUrl(service.url);
+    const localTelemetry = getLocalHostTelemetry();
+    res.json({
+      success: true,
+      service,
+      coolifyApp,
+      localTelemetry,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al obtener telemetría' });
+  }
+});
+
+// ==================== COOLIFY CAPACITY & TELEMETRY ====================
+app.get('/api/coolify/overview', requireAuth, async (_req: Request, res: Response) => {
+  try {
+    const overview = await getCoolifyOverview();
+    res.json({ success: true, ...overview });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al consultar Coolify' });
   }
 });
 

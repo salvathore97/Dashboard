@@ -26,6 +26,14 @@ export interface ServiceItem {
   created_at: string;
   user_id: string;
   folder_id?: string | null;
+  check_path?: string;
+  check_method?: 'GET' | 'HEAD';
+  expected_status_codes?: string;
+  latency_threshold_ms?: number;
+  is_pinned?: number;
+  sort_order?: number;
+  ssl_days_remaining?: number | null;
+  ssl_expires_at?: string | null;
   history?: CheckHistory[];
 }
 
@@ -36,6 +44,7 @@ export interface FolderItem {
   icon: string;
   description: string;
   created_at: string;
+  sort_order?: number;
   service_count?: number;
 }
 
@@ -123,6 +132,7 @@ export interface InspectorResult {
 
 export type SidebarTab =
   | 'launchpad'
+  | 'coolify'
   | 'analytics'
   | 'incidents'
   | 'inspector'

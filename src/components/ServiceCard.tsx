@@ -12,6 +12,9 @@ import {
   AlertCircle,
   CheckCircle,
   Pencil,
+  Pin,
+  Lock,
+  Cpu,
 } from 'lucide-react';
 import { ServiceItem } from '../types';
 
@@ -20,6 +23,8 @@ interface ServiceCardProps {
   onCheckSingle: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onEdit?: (service: ServiceItem) => void;
+  onTogglePin?: (service: ServiceItem) => void;
+  onSelectDetails?: (service: ServiceItem) => void;
 }
 
 export const ServiceCard: React.FC<ServiceCardProps> = ({
@@ -27,6 +32,8 @@ export const ServiceCard: React.FC<ServiceCardProps> = ({
   onCheckSingle,
   onDelete,
   onEdit,
+  onTogglePin,
+  onSelectDetails,
 }) => {
   const [copied, setCopied] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
@@ -141,24 +148,64 @@ export const ServiceCard: React.FC<ServiceCardProps> = ({
             </span>
           </div>
 
-          {/* Status badge */}
-          <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold font-mono ${statusBadgeColor}`}>
-            {statusIcon}
-            <span>{statusLabel}</span>
+          {/* Status & SSL badges */}
+          <div className="flex items-center gap-1.5">
+            {service.ssl_days_remaining !== null && service.ssl_days_remaining !== undefined && (
+              <span
+                title={`Certificado SSL vence: ${service.ssl_expires_at ? new Date(service.ssl_expires_at).toLocaleDateString() : ''}`}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-mono font-bold border ${
+                  service.ssl_days_remaining <= 15
+                    ? 'bg-rose-50 text-rose-700 border-rose-300 animate-pulse'
+                    : 'bg-slate-50 text-slate-600 border-slate-200'
+                }`}
+              >
+                <Lock className="w-2.5 h-2.5" />
+                <span>SSL {service.ssl_days_remaining}d</span>
+              </span>
+            )}
+            <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold font-mono ${statusBadgeColor}`}>
+              {statusIcon}
+              <span>{statusLabel}</span>
+            </div>
           </div>
         </div>
 
         {/* Title and Launch button */}
         <div className="mb-2">
           <h3 className="text-lg font-bold text-slate-900 tracking-tight group-hover:text-emerald-700 transition-colors flex items-center justify-between gap-2">
-            <span className="truncate">{service.name}</span>
             <button
-              onClick={handleOpenProgram}
-              title="Abrir este programa en una nueva pestaña"
-              className="flex-shrink-0 p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 transition-all cursor-pointer shadow-xs"
+              type="button"
+              onClick={() => onSelectDetails && onSelectDetails(service)}
+              title="Ver recursos (RAM, Disco, CPU, Red, SSL) y detalles"
+              className="truncate text-left hover:underline cursor-pointer"
             >
-              <ExternalLink className="w-4 h-4" />
+              {service.name}
             </button>
+            <div className="flex items-center gap-1 shrink-0">
+              {onTogglePin && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTogglePin(service);
+                  }}
+                  title={service.is_pinned ? 'Desfijar de favoritos' : 'Fijar arriba (Favorito)'}
+                  className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
+                    service.is_pinned
+                      ? 'bg-amber-50 text-amber-600 border-amber-300'
+                      : 'bg-white text-slate-400 hover:text-amber-600 border-slate-200'
+                  }`}
+                >
+                  <Pin className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                onClick={handleOpenProgram}
+                title="Abrir este programa en una nueva pestaña"
+                className="flex-shrink-0 p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 transition-all cursor-pointer shadow-xs"
+              >
+                <ExternalLink className="w-4 h-4" />
+              </button>
+            </div>
           </h3>
 
           {service.description && (
@@ -297,6 +344,19 @@ export const ServiceCard: React.FC<ServiceCardProps> = ({
           >
             <RefreshCw className={`w-3.5 h-3.5 text-teal-600 ${isChecking ? 'animate-spin' : ''}`} />
           </button>
+
+          {onSelectDetails && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectDetails(service);
+              }}
+              title="Ver consumo y detalles Coolify / SSL"
+              className="p-2 rounded-lg bg-white hover:bg-purple-50 text-slate-600 hover:text-purple-700 border border-slate-300 hover:border-purple-300 transition-colors cursor-pointer shadow-xs"
+            >
+              <Cpu className="w-3.5 h-3.5" />
+            </button>
+          )}
 
           {onEdit && (
             <button

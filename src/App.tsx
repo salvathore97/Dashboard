@@ -22,6 +22,8 @@ import {
   Trash2,
   CheckCircle2,
   AlertCircle,
+  Pin,
+  GripVertical,
 } from 'lucide-react';
 import { ServiceItem, FolderItem, CategoryItem, SystemStats, UserSession, SidebarTab } from './types';
 import { apiFetch, getStoredSession, setStoredSession, clearStoredSession } from './utils/api';
@@ -35,8 +37,10 @@ import { IncidentsView } from './components/views/IncidentsView';
 import { InspectorView } from './components/views/InspectorView';
 import { HermesHubView } from './components/views/HermesHubView';
 import { SettingsView } from './components/views/SettingsView';
+import { CoolifyView } from './components/views/CoolifyView';
 import { AddServiceModal } from './components/AddServiceModal';
 import { FolderModal } from './components/FolderModal';
+import { ProgramDetailModal } from './components/ProgramDetailModal';
 import { HermesAgentDrawer } from './components/HermesAgentDrawer';
 import { LoginScreen } from './components/LoginScreen';
 
@@ -74,6 +78,8 @@ export default function App() {
   const [editingService, setEditingService] = useState<ServiceItem | null>(null);
   const [isFolderModalOpen, setIsFolderModalOpen] = useState(false);
   const [editingFolder, setEditingFolder] = useState<FolderItem | null>(null);
+  const [detailService, setDetailService] = useState<ServiceItem | null>(null);
+  const [draggedFolderId, setDraggedFolderId] = useState<string | null>(null);
   const [isHermesOpen, setIsHermesOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -270,6 +276,50 @@ export default function App() {
     fetchServicesAndStats();
   };
 
+  const handleTogglePin = async (service: ServiceItem) => {
+    const nextPinned = service.is_pinned ? 0 : 1;
+    try {
+      const res = await apiFetch(`/api/services/${service.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ is_pinned: nextPinned }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setServices((prev) =>
+          prev.map((s) => (s.id === service.id ? { ...s, ...data.service } : s))
+        );
+        showToast('success', nextPinned ? `"${service.name}" fijado en favoritos` : `"${service.name}" desfijado`);
+      }
+    } catch {
+      showToast('error', 'No se pudo actualizar favorito');
+    }
+  };
+
+  const handleFolderDrop = async (targetFolderId: string) => {
+    if (!draggedFolderId || draggedFolderId === targetFolderId) {
+      setDraggedFolderId(null);
+      return;
+    }
+    const oldIdx = folders.findIndex((f) => f.id === draggedFolderId);
+    const newIdx = folders.findIndex((f) => f.id === targetFolderId);
+    if (oldIdx === -1 || newIdx === -1) return;
+
+    const reordered = [...folders];
+    const [moved] = reordered.splice(oldIdx, 1);
+    reordered.splice(newIdx, 0, moved);
+    setFolders(reordered);
+    setDraggedFolderId(null);
+
+    try {
+      await apiFetch('/api/folders/reorder', {
+        method: 'PUT',
+        body: JSON.stringify({ orderedIds: reordered.map((f) => f.id) }),
+      });
+    } catch {
+      showToast('error', 'Error al guardar orden de carpetas');
+    }
+  };
+
   const handleFolderSaved = (folder: FolderItem, isEdit: boolean) => {
     if (isEdit) {
       setFolders((prev) => prev.map((f) => (f.id === folder.id ? { ...f, ...folder } : f)));
@@ -416,6 +466,7 @@ export default function App() {
             <div className="flex items-center gap-2">
               <span className="font-extrabold text-sm text-slate-900 uppercase font-mono tracking-wider">
                 {currentTab === 'launchpad' && '🚀 Mis Programas'}
+                {currentTab === 'coolify' && '🖥️ Capacidad Coolify'}
                 {currentTab === 'analytics' && '📊 Métricas & Uptime'}
                 {currentTab === 'incidents' && '⚠️ Registro de Caídas'}
                 {currentTab === 'inspector' && '⚡ Inspector HTTP'}
@@ -495,6 +546,36 @@ export default function App() {
               {/* Global Health Overview */}
               <StatsOverview stats={stats} />
 
+              {/* Pinned Favorites Section (at root when not searching) */}
+              {selectedFolderId === null && !searchQuery.trim() && services.some((s) => s.is_pinned) && (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <Pin className="w-4 h-4 text-amber-500" />
+                    <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 font-mono">
+                      Favoritos Fijados ({services.filter((s) => s.is_pinned).length})
+                    </h2>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {services
+                      .filter((s) => s.is_pinned)
+                      .map((service) => (
+                        <ServiceCard
+                          key={`pin-${service.id}`}
+                          service={service}
+                          onCheckSingle={handleCheckSingle}
+                          onDelete={handleDeleteService}
+                          onTogglePin={handleTogglePin}
+                          onSelectDetails={setDetailService}
+                          onEdit={(srv) => {
+                            setEditingService(srv);
+                            setIsAddModalOpen(true);
+                          }}
+                        />
+                      ))}
+                  </div>
+                </div>
+              )}
+
               {/* Folders Section / Breadcrumb */}
               {selectedFolderId === null ? (
                 <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
@@ -539,12 +620,23 @@ export default function App() {
                         return (
                           <div
                             key={folder.id}
+                            draggable
+                            onDragStart={() => setDraggedFolderId(folder.id)}
+                            onDragOver={(e) => e.preventDefault()}
+                            onDrop={() => handleFolderDrop(folder.id)}
                             onClick={() => setSelectedFolderId(folder.id)}
-                            className="group relative p-3 rounded-xl border border-slate-200 hover:border-emerald-400 bg-slate-50/70 hover:bg-white transition-all cursor-pointer shadow-2xs"
+                            className={`group relative p-3 rounded-xl border transition-all cursor-pointer shadow-2xs ${
+                              draggedFolderId === folder.id
+                                ? 'border-emerald-500 bg-emerald-50/40 opacity-60'
+                                : 'border-slate-200 hover:border-emerald-400 bg-slate-50/70 hover:bg-white'
+                            }`}
                           >
                             <div className="flex items-start justify-between gap-1 mb-2">
-                              <div className={`p-2 rounded-lg border ${badgeCls}`}>
-                                <Folder className="w-4 h-4" />
+                              <div className="flex items-center gap-1.5">
+                                <GripVertical className="w-3.5 h-3.5 text-slate-300 group-hover:text-slate-500 cursor-grab" />
+                                <div className={`p-2 rounded-lg border ${badgeCls}`}>
+                                  <Folder className="w-4 h-4" />
+                                </div>
                               </div>
                               <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                                 <button
@@ -767,6 +859,8 @@ export default function App() {
                       service={service}
                       onCheckSingle={handleCheckSingle}
                       onDelete={handleDeleteService}
+                      onTogglePin={handleTogglePin}
+                      onSelectDetails={setDetailService}
                       onEdit={(srv) => {
                         setEditingService(srv);
                         setIsAddModalOpen(true);
@@ -787,6 +881,9 @@ export default function App() {
               )}
             </div>
           )}
+
+          {/* TAB: COOLIFY CAPACITY */}
+          {currentTab === 'coolify' && <CoolifyView />}
 
           {/* TAB: ANALYTICS */}
           {currentTab === 'analytics' && (
@@ -855,6 +952,11 @@ export default function App() {
         }}
         onSaved={handleFolderSaved}
         editingFolder={editingFolder}
+      />
+
+      <ProgramDetailModal
+        service={detailService}
+        onClose={() => setDetailService(null)}
       />
 
       <HermesAgentDrawer

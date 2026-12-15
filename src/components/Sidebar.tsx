@@ -12,6 +12,7 @@ import {
   Command,
   Sparkles,
   ChevronRight,
+  Server,
 } from 'lucide-react';
 import { SidebarTab, UserSession, SystemStats } from '../types';
 
@@ -39,6 +40,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Rocket,
       badge: stats.total > 0 ? stats.total : undefined,
       description: 'Grill cards con aro verde/rojo',
+    },
+    {
+      id: 'coolify' as SidebarTab,
+      label: 'Capacidad Coolify',
+      icon: Server,
+      description: 'RAM, Disco, Red y CPU',
     },
     {
       id: 'analytics' as SidebarTab,

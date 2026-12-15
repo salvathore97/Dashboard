@@ -41,6 +41,10 @@ export const AddServiceModal: React.FC<AddServiceModalProps> = ({
   const [folderId, setFolderId] = useState<string>('');
   const [description, setDescription] = useState('');
   const [tagsInput, setTagsInput] = useState('');
+  const [checkPath, setCheckPath] = useState('');
+  const [checkMethod, setCheckMethod] = useState<'GET' | 'HEAD'>('GET');
+  const [expectedCodes, setExpectedCodes] = useState('200-399');
+  const [latencyThreshold, setLatencyThreshold] = useState(1400);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,6 +56,10 @@ export const AddServiceModal: React.FC<AddServiceModalProps> = ({
         setCategory(editingService.category || 'Dev Tools');
         setFolderId(editingService.folder_id || '');
         setDescription(editingService.description || '');
+        setCheckPath(editingService.check_path || '');
+        setCheckMethod(editingService.check_method === 'HEAD' ? 'HEAD' : 'GET');
+        setExpectedCodes(editingService.expected_status_codes || '200-399');
+        setLatencyThreshold(editingService.latency_threshold_ms || 1400);
         try {
           const parsedTags = JSON.parse(editingService.tags || '[]');
           setTagsInput(Array.isArray(parsedTags) ? parsedTags.join(', ') : '');
@@ -65,6 +73,10 @@ export const AddServiceModal: React.FC<AddServiceModalProps> = ({
         setFolderId(defaultFolderId || '');
         setDescription('');
         setTagsInput('');
+        setCheckPath('');
+        setCheckMethod('GET');
+        setExpectedCodes('200-399');
+        setLatencyThreshold(1400);
       }
       setError(null);
     }
@@ -106,6 +118,10 @@ export const AddServiceModal: React.FC<AddServiceModalProps> = ({
           folder_id: folderId || null,
           description: description.trim(),
           tags,
+          check_path: checkPath.trim(),
+          check_method: checkMethod,
+          expected_status_codes: expectedCodes.trim() || '200-399',
+          latency_threshold_ms: Number(latencyThreshold) || 1400,
         }),
       });
 
@@ -281,6 +297,74 @@ export const AddServiceModal: React.FC<AddServiceModalProps> = ({
               placeholder="Para qué sirve esta URL o qué sistema controla..."
               className="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 focus:bg-white resize-none transition-all"
             />
+          </div>
+
+          {/* Healthcheck Configuration */}
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-mono font-bold uppercase text-slate-700">
+                Configuración de Chequeo (Healthcheck)
+              </span>
+              <button
+                type="button"
+                onClick={() => setExpectedCodes('200-399,401,404')}
+                className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 cursor-pointer"
+              >
+                Aceptar 404/401 (APIs)
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Ruta de Healthcheck
+                </label>
+                <input
+                  type="text"
+                  value={checkPath}
+                  onChange={(e) => setCheckPath(e.target.value)}
+                  placeholder="/health o /api/status"
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Códigos HTTP Online
+                </label>
+                <input
+                  type="text"
+                  value={expectedCodes}
+                  onChange={(e) => setExpectedCodes(e.target.value)}
+                  placeholder="200-399,404"
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Método HTTP
+                </label>
+                <select
+                  value={checkMethod}
+                  onChange={(e) => setCheckMethod(e.target.value === 'HEAD' ? 'HEAD' : 'GET')}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono"
+                >
+                  <option value="GET">GET</option>
+                  <option value="HEAD">HEAD</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Umbral Lento (ms)
+                </label>
+                <input
+                  type="number"
+                  min={100}
+                  max={10000}
+                  value={latencyThreshold}
+                  onChange={(e) => setLatencyThreshold(Number(e.target.value))}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono"
+                />
+              </div>
+            </div>
           </div>
 
           {/* Action buttons */}
