@@ -89,6 +89,39 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 2,
+    name: '002_add_folders_and_settings',
+    up: (db: SqlDatabase) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS folders (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          color TEXT NOT NULL DEFAULT 'emerald',
+          icon TEXT NOT NULL DEFAULT 'folder',
+          description TEXT DEFAULT '',
+          created_at TEXT NOT NULL
+        );
+      `);
+
+      // Add folder_id to services if not present
+      const colsRes = db.exec("PRAGMA table_info(services)");
+      const hasFolderId = colsRes[0]?.values?.some((row) => row[1] === 'folder_id') ?? false;
+      if (!hasFolderId) {
+        db.run(`ALTER TABLE services ADD COLUMN folder_id TEXT DEFAULT NULL;`);
+      }
+
+      db.run(`CREATE INDEX IF NOT EXISTS idx_services_folder_id ON services(folder_id);`);
+
+      db.run(`
+        CREATE TABLE IF NOT EXISTS app_settings (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 /**

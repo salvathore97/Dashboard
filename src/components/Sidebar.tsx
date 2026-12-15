@@ -63,11 +63,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       description: 'Probar cualquier URL al vuelo',
     },
     {
-      id: 'hermes_hub' as SidebarTab,
-      label: 'Hermes AI Hub',
+      id: 'ai_hub' as SidebarTab,
+      label: 'Launchpad AI Hub',
       icon: Bot,
       isAi: true,
-      description: 'Agente y diagnósticos',
+      description: 'Ollama AI y diagnósticos',
     },
     {
       id: 'settings' as SidebarTab,
@@ -87,7 +87,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
           <div>
             <span className="font-extrabold text-sm tracking-tight text-slate-900 font-mono block">
-              HERMES<span className="text-emerald-600">://</span>LAUNCHPAD
+              LAUNCH<span className="text-emerald-600">PAD</span>
             </span>
             <span className="text-[11px] text-slate-500 block font-sans">
               DevOps & Status Manager

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Zap, ShieldCheck, ShieldAlert, Globe, ArrowRight, Plus, CheckCircle, Clock } from 'lucide-react';
-import { InspectorResult, ServiceItem } from '../../types';
+import { InspectorResult } from '../../types';
+import { apiFetch } from '../../utils/api';
 
 interface InspectorViewProps {
   onSaveToLaunchpad: (name: string, url: string) => void;
@@ -23,9 +24,8 @@ export const InspectorView: React.FC<InspectorViewProps> = ({ onSaveToLaunchpad 
     setJustSaved(false);
 
     try {
-      const res = await fetch('/api/inspector/ping', {
+      const res = await apiFetch('/api/inspector/ping', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: url.trim(), method }),
       }).catch(() => null);
 

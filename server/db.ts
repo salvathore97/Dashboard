@@ -1,7 +1,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import initSqlJs, { Database as SqlDatabase } from 'sql.js';
 import { runMigrations } from './migrations.js';
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  if (!storedHash) return false;
+  if (storedHash.startsWith('scrypt:')) {
+    const parts = storedHash.split(':');
+    if (parts.length !== 3) return false;
+    const [, salt, keyHex] = parts;
+    const derived = crypto.scryptSync(password, salt, 64);
+    const storedBuf = Buffer.from(keyHex, 'hex');
+    if (derived.length !== storedBuf.length) return false;
+    return crypto.timingSafeEqual(derived, storedBuf);
+  }
+  // Legacy plaintext fallback (will be upgraded on login)
+  return password === storedHash;
+}
 
 const DB_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
@@ -28,7 +50,18 @@ export interface ServiceRecord {
   successful_checks: number;
   created_at: string;
   user_id: string;
+  folder_id?: string | null;
   history?: CheckHistoryRecord[];
+}
+
+export interface FolderRecord {
+  id: string;
+  name: string;
+  color: string;
+  icon: string;
+  description: string;
+  created_at: string;
+  service_count?: number;
 }
 
 export interface CheckHistoryRecord {
@@ -103,10 +136,10 @@ class DashboardDatabase {
     if (!this.db) return;
     const now = new Date().toISOString();
 
-    // 1. Ensure configured admin user exists in users table so login never fails
+    // 1. Ensure configured admin user exists in users table with hashed password
     const adminUser = process.env.ADMIN_USERNAME || 'admin';
     const adminPass = process.env.ADMIN_PASSWORD || 'admin123';
-    this.upsertUser(adminUser, adminPass, 'admin');
+    this.upsertUser(adminUser, hashPassword(adminPass), 'admin');
 
     // Also sync additional users from env if present
     if (process.env.ADDITIONAL_USERS) {
@@ -115,12 +148,12 @@ class DashboardDatabase {
         if (raw.startsWith('{')) {
           const parsed = JSON.parse(raw);
           for (const [u, p] of Object.entries(parsed)) {
-            if (u && p) this.upsertUser(u.trim(), String(p).trim(), 'user' as any);
+            if (u && p) this.upsertUser(u.trim(), hashPassword(String(p).trim()), 'user');
           }
         } else {
           raw.split(',').forEach((pair) => {
             const [u, p] = pair.split(':');
-            if (u && p) this.upsertUser(u.trim(), p.trim(), 'user' as any);
+            if (u && p) this.upsertUser(u.trim(), hashPassword(p.trim()), 'user');
           });
         }
       } catch (err) {
@@ -128,13 +161,14 @@ class DashboardDatabase {
       }
     }
 
-    // 2. Ensure Master API key exists
+    // 2. Ensure Master API key exists (randomly generated, never hardcoded)
     const keysRes = this.db.exec("SELECT COUNT(*) as count FROM api_keys");
     const keyCount = (keysRes[0]?.values[0]?.[0] as number) || 0;
     if (keyCount === 0) {
+      const generatedKey = `launchpad_sk_${crypto.randomBytes(16).toString('hex')}`;
       this.db.run(
         `INSERT INTO api_keys (id, name, key, created_at) VALUES (?, ?, ?, ?)`,
-        ['key-1', 'Hermes Agent Master Key', 'hermes_sk_live_99f381ad792e4c81a', now]
+        ['key-1', 'Launchpad Master Key', generatedKey, now]
       );
     }
 
@@ -361,9 +395,27 @@ class DashboardDatabase {
     }
     stmt.free();
 
-    // Attach last 15 history records to each service
+    if (results.length === 0) return results;
+
+    // Fetch recent history in a single query to avoid N+1
+    const histStmt = this.db.prepare("SELECT * FROM check_history ORDER BY checked_at DESC");
+    const historyByService = new Map<string, CheckHistoryRecord[]>();
+    while (histStmt.step()) {
+      const row = histStmt.getAsObject() as unknown as CheckHistoryRecord;
+      let list = historyByService.get(row.service_id);
+      if (!list) {
+        list = [];
+        historyByService.set(row.service_id, list);
+      }
+      if (list.length < 15) {
+        list.push(row);
+      }
+    }
+    histStmt.free();
+
     for (const s of results) {
-      s.history = this.getServiceHistory(s.id, 15);
+      const list = historyByService.get(s.id) || [];
+      s.history = list.reverse();
     }
 
     return results;
@@ -390,6 +442,7 @@ class DashboardDatabase {
     icon?: string;
     tags?: string[];
     user_id?: string;
+    folder_id?: string | null;
   }): ServiceRecord {
     if (!this.db) throw new Error('Database not initialized');
     const id = `srv-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -398,15 +451,16 @@ class DashboardDatabase {
     const description = data.description || '';
     const icon = data.icon || 'globe';
     const tags = JSON.stringify(data.tags || []);
-    const userId = data.user_id || 'demo';
+    const userId = data.user_id || 'admin';
+    const folderId = data.folder_id || null;
 
     this.db.run(
       `INSERT INTO services (
         id, name, url, category, description, icon, tags, status,
         last_status_code, last_response_time_ms, last_checked_at,
-        uptime_percentage, total_checks, successful_checks, created_at, user_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'checking', 0, 0, ?, 100.0, 0, 0, ?, ?)`,
-      [id, data.name, data.url, category, description, icon, tags, now, now, userId]
+        uptime_percentage, total_checks, successful_checks, created_at, user_id, folder_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'checking', 0, 0, ?, 100.0, 0, 0, ?, ?, ?)`,
+      [id, data.name, data.url, category, description, icon, tags, now, now, userId, folderId]
     );
     this.persist();
     return this.getService(id)!;
@@ -425,7 +479,15 @@ class DashboardDatabase {
     if (updates.category !== undefined) { fields.push('category = ?'); values.push(updates.category); }
     if (updates.description !== undefined) { fields.push('description = ?'); values.push(updates.description); }
     if (updates.icon !== undefined) { fields.push('icon = ?'); values.push(updates.icon); }
-    if (updates.tags !== undefined) { fields.push('tags = ?'); values.push(updates.tags); }
+    if (updates.tags !== undefined) {
+      const tagsVal = Array.isArray(updates.tags) ? JSON.stringify(updates.tags) : updates.tags;
+      fields.push('tags = ?');
+      values.push(tagsVal);
+    }
+    if (updates.folder_id !== undefined) {
+      fields.push('folder_id = ?');
+      values.push(updates.folder_id || null);
+    }
 
     if (fields.length === 0) return true;
 
@@ -450,7 +512,8 @@ class DashboardDatabase {
       statusCode: number;
       responseTimeMs: number;
       errorMessage?: string;
-    }
+    },
+    persistImmediately = true
   ): void {
     if (!this.db) return;
     const s = this.getService(serviceId);
@@ -509,7 +572,9 @@ class DashboardDatabase {
       ]
     );
 
-    this.persist();
+    if (persistImmediately) {
+      this.persist();
+    }
   }
 
   public getServiceHistory(serviceId: string, limit = 15): CheckHistoryRecord[] {
@@ -540,7 +605,7 @@ class DashboardDatabase {
   public createApiKey(name: string): ApiKeyRecord {
     if (!this.db) throw new Error('Database not initialized');
     const id = `key-${Date.now()}`;
-    const key = `hermes_sk_${Math.random().toString(36).substring(2, 10)}${Math.random().toString(36).substring(2, 10)}`;
+    const key = `launchpad_sk_${crypto.randomBytes(16).toString('hex')}`;
     const now = new Date().toISOString();
 
     this.db.run(
@@ -549,6 +614,104 @@ class DashboardDatabase {
     );
     this.persist();
     return { id, name, key, created_at: now };
+  }
+
+  // Folder CRUD operations
+  public getFolders(): FolderRecord[] {
+    if (!this.db) return [];
+    const stmt = this.db.prepare(`
+      SELECT f.*, COUNT(s.id) as service_count
+      FROM folders f
+      LEFT JOIN services s ON s.folder_id = f.id
+      GROUP BY f.id
+      ORDER BY f.created_at ASC
+    `);
+    const results: FolderRecord[] = [];
+    while (stmt.step()) {
+      results.push(stmt.getAsObject() as unknown as FolderRecord);
+    }
+    stmt.free();
+    return results;
+  }
+
+  public getFolder(id: string): FolderRecord | null {
+    if (!this.db) return null;
+    const stmt = this.db.prepare("SELECT * FROM folders WHERE id = ?");
+    stmt.bind([id]);
+    let result: FolderRecord | null = null;
+    if (stmt.step()) {
+      result = stmt.getAsObject() as unknown as FolderRecord;
+    }
+    stmt.free();
+    return result;
+  }
+
+  public addFolder(data: { name: string; color?: string; icon?: string; description?: string }): FolderRecord {
+    if (!this.db) throw new Error('Database not initialized');
+    const id = `fld-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const now = new Date().toISOString();
+    const color = data.color || 'emerald';
+    const icon = data.icon || 'folder';
+    const description = data.description || '';
+
+    this.db.run(
+      `INSERT INTO folders (id, name, color, icon, description, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      [id, data.name.trim(), color, icon, description, now]
+    );
+    this.persist();
+    return { id, name: data.name.trim(), color, icon, description, created_at: now, service_count: 0 };
+  }
+
+  public updateFolder(id: string, updates: Partial<FolderRecord>): boolean {
+    if (!this.db) return false;
+    const existing = this.getFolder(id);
+    if (!existing) return false;
+
+    const fields: string[] = [];
+    const values: any[] = [];
+    if (updates.name !== undefined) { fields.push('name = ?'); values.push(updates.name.trim()); }
+    if (updates.color !== undefined) { fields.push('color = ?'); values.push(updates.color); }
+    if (updates.icon !== undefined) { fields.push('icon = ?'); values.push(updates.icon); }
+    if (updates.description !== undefined) { fields.push('description = ?'); values.push(updates.description); }
+
+    if (fields.length === 0) return true;
+    values.push(id);
+    this.db.run(`UPDATE folders SET ${fields.join(', ')} WHERE id = ?`, values);
+    this.persist();
+    return true;
+  }
+
+  public deleteFolder(id: string): boolean {
+    if (!this.db) return false;
+    // Move services inside this folder back to root instead of deleting them
+    this.db.run("UPDATE services SET folder_id = NULL WHERE folder_id = ?", [id]);
+    this.db.run("DELETE FROM folders WHERE id = ?", [id]);
+    this.persist();
+    return true;
+  }
+
+  public getSetting(key: string): string | null {
+    if (!this.db) return null;
+    const stmt = this.db.prepare("SELECT value FROM app_settings WHERE key = ?");
+    stmt.bind([key]);
+    let val: string | null = null;
+    if (stmt.step()) {
+      const row = stmt.getAsObject() as { value: string };
+      val = row.value;
+    }
+    stmt.free();
+    return val;
+  }
+
+  public setSetting(key: string, value: string): void {
+    if (!this.db) return;
+    const now = new Date().toISOString();
+    this.db.run(
+      `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      [key, value, now]
+    );
+    this.persist();
   }
 
   public validateApiKey(key: string): boolean {

@@ -2,10 +2,11 @@ import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import dotenv from 'dotenv';
-import { db } from './server/db.js';
+import { db, hashPassword, verifyPassword } from './server/db.js';
 import { pingService, pingAllServices, startBackgroundMonitor } from './server/pinger.js';
-import { processHermesChat, getHermesExternalToolSchema } from './server/hermes.js';
+import { processAiChat, getExternalToolSchema, getOllamaConfig } from './server/ai.js';
 
 dotenv.config();
 
@@ -18,25 +19,115 @@ app.use(express.json());
 // Initialize SQLite database
 await db.init();
 
+// Persistent HMAC secret for session tokens
+function getSessionSecret(): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
+    return process.env.SESSION_SECRET;
+  }
+  let stored = db.getSetting('session_secret');
+  if (!stored) {
+    stored = crypto.randomBytes(32).toString('hex');
+    db.setSetting('session_secret', stored);
+  }
+  return stored;
+}
+const SESSION_SECRET = getSessionSecret();
+
+interface AuthUser {
+  id: string;
+  username: string;
+  role: 'admin' | 'demo' | 'user';
+  isDemo: boolean;
+}
+
+interface AuthenticatedRequest extends Request {
+  authUser?: AuthUser;
+}
+
+function createSessionToken(user: AuthUser): string {
+  const payload = {
+    ...user,
+    exp: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifySessionToken(token: string): AuthUser | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+    const [encoded, sig] = parts;
+    const expectedSig = crypto
+      .createHmac('sha256', SESSION_SECRET)
+      .update(encoded)
+      .digest('base64url');
+    const sigBuf = Buffer.from(sig);
+    const expectedBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+      return null;
+    }
+    const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    if (!payload || typeof payload.exp !== 'number' || payload.exp < Date.now()) {
+      return null;
+    }
+    return {
+      id: payload.id,
+      username: payload.username,
+      role: payload.role,
+      isDemo: Boolean(payload.isDemo),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const authHeader = req.headers['authorization'];
+  let token = '';
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    token = authHeader.slice(7).trim();
+  }
+  if (!token) {
+    res.status(401).json({ error: 'Sesión requerida. Inicia sesión para continuar.' });
+    return;
+  }
+  const user = verifySessionToken(token);
+  if (!user) {
+    res.status(401).json({ error: 'Sesión inválida o expirada. Inicia sesión nuevamente.' });
+    return;
+  }
+  req.authUser = user;
+  next();
+}
+
+function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (!req.authUser || req.authUser.role !== 'admin') {
+    res.status(403).json({ error: 'Se requieren permisos de administrador.' });
+    return;
+  }
+  next();
+}
+
 // Start background health checking monitor (every 60s)
 startBackgroundMonitor(60000);
 
-// Configurable admin credentials from environment
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123';
 const ALLOW_DEMO = process.env.ALLOW_DEMO !== 'false';
 
-// Helper to parse additional users from env: e.g. "user1:pass1,user2:pass2"
 function getAdditionalUsers(): Record<string, string> {
   const usersEnv = process.env.ADDITIONAL_USERS || '';
   const result: Record<string, string> = {};
   if (!usersEnv) return result;
   try {
-    // If JSON formatted: '{"alice":"pass123"}'
     if (usersEnv.trim().startsWith('{')) {
       return JSON.parse(usersEnv);
     }
-    // If comma separated: 'alice:pass123,bob:pass456'
     usersEnv.split(',').forEach((pair) => {
       const [u, p] = pair.split(':');
       if (u && p) result[u.trim()] = p.trim();
@@ -47,11 +138,14 @@ function getAdditionalUsers(): Record<string, string> {
   return result;
 }
 
-// ==================== AUTH ROUTES ====================
+// ==================== PUBLIC HEALTH & AUTH ROUTES ====================
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({ ok: true, status: 'healthy', timestamp: new Date().toISOString() });
+});
+
 app.get('/api/auth/config', (_req: Request, res: Response) => {
   res.json({
     allowDemo: ALLOW_DEMO,
-    defaultAdminUser: ADMIN_USERNAME,
   });
 });
 
@@ -67,63 +161,55 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 
   // 1. Check primary environment admin
   if (cleanUser === ADMIN_USERNAME && cleanPass === ADMIN_PASSWORD) {
-    res.json({
-      success: true,
-      user: {
-        id: 'usr-admin',
-        username: ADMIN_USERNAME,
-        role: 'admin',
-        isDemo: false,
-      },
-      token: 'jwt-admin-token-' + Date.now(),
-    });
+    const user: AuthUser = {
+      id: 'usr-admin',
+      username: ADMIN_USERNAME,
+      role: 'admin',
+      isDemo: false,
+    };
+    res.json({ success: true, user, token: createSessionToken(user) });
     return;
   }
 
   // 2. Check additional environment users
   const additionalUsers = getAdditionalUsers();
   if (additionalUsers[cleanUser] && additionalUsers[cleanUser] === cleanPass) {
-    res.json({
-      success: true,
-      user: {
-        id: `usr-${cleanUser}`,
-        username: cleanUser,
-        role: 'user',
-        isDemo: false,
-      },
-      token: `jwt-${cleanUser}-token-` + Date.now(),
-    });
+    const user: AuthUser = {
+      id: `usr-${cleanUser}`,
+      username: cleanUser,
+      role: 'user',
+      isDemo: false,
+    };
+    res.json({ success: true, user, token: createSessionToken(user) });
     return;
   }
 
-  // 3. Check SQLite stored user
+  // 3. Check SQLite stored user with scrypt verification
   const dbUser = db.getUserByUsername(cleanUser);
-  if (dbUser && dbUser.password_hash === cleanPass) {
-    res.json({
-      success: true,
-      user: {
-        id: dbUser.id,
-        username: dbUser.username,
-        role: dbUser.role,
-        isDemo: false,
-      },
-      token: `jwt-${dbUser.username}-token-` + Date.now(),
-    });
+  if (dbUser && verifyPassword(cleanPass, dbUser.password_hash)) {
+    // Upgrade legacy plaintext hash automatically
+    if (!dbUser.password_hash.startsWith('scrypt:')) {
+      db.upsertUser(dbUser.username, hashPassword(cleanPass), dbUser.role);
+    }
+    const user: AuthUser = {
+      id: dbUser.id,
+      username: dbUser.username,
+      role: dbUser.role,
+      isDemo: false,
+    };
+    res.json({ success: true, user, token: createSessionToken(user) });
     return;
   }
 
   // 4. Check Demo mode if enabled
   if (ALLOW_DEMO && (cleanUser.toLowerCase() === 'demo' || cleanPass === 'demo')) {
-    res.json({
-      success: true,
-      user: {
-        id: 'usr-demo',
-        username: cleanUser || 'demo_user',
-        role: 'demo',
-        isDemo: true,
-      },
-      token: 'jwt-demo-token-' + Date.now(),
-    });
+    const user: AuthUser = {
+      id: 'usr-demo',
+      username: cleanUser || 'demo_user',
+      role: 'demo',
+      isDemo: true,
+    };
+    res.json({ success: true, user, token: createSessionToken(user) });
     return;
   }
 
@@ -135,19 +221,21 @@ app.post('/api/auth/demo', (_req: Request, res: Response) => {
     res.status(403).json({ error: 'El modo demo está deshabilitado en este entorno de producción.' });
     return;
   }
+  const user: AuthUser = {
+    id: 'usr-demo-instant',
+    username: 'Invitado Demo',
+    role: 'demo',
+    isDemo: true,
+  };
   res.json({
     success: true,
-    user: {
-      id: 'usr-demo-instant',
-      username: 'Invitado Demo',
-      role: 'demo',
-      isDemo: true,
-    },
-    token: 'jwt-demo-instant-' + Date.now(),
+    user,
+    token: createSessionToken(user),
   });
 });
 
-app.get('/api/users', (_req: Request, res: Response) => {
+// ==================== USER MANAGEMENT (ADMIN ONLY) ====================
+app.get('/api/users', requireAuth, requireAdmin, (_req: Request, res: Response) => {
   res.json({
     success: true,
     users: db.getUsers(),
@@ -155,7 +243,7 @@ app.get('/api/users', (_req: Request, res: Response) => {
   });
 });
 
-app.post('/api/users', (req: Request, res: Response) => {
+app.post('/api/users', requireAuth, requireAdmin, (req: Request, res: Response) => {
   const { username, password, role } = req.body;
   if (!username || !password) {
     res.status(400).json({ error: 'Username y password requeridos' });
@@ -163,15 +251,72 @@ app.post('/api/users', (req: Request, res: Response) => {
   }
   const cleanU = String(username).trim();
   const cleanP = String(password).trim();
-  const newUser = db.upsertUser(cleanU, cleanP, role === 'admin' ? 'admin' : 'user');
+  const newUser = db.upsertUser(cleanU, hashPassword(cleanP), role === 'admin' ? 'admin' : 'user');
   res.status(201).json({
     success: true,
     user: { id: newUser.id, username: newUser.username, role: newUser.role, created_at: newUser.created_at },
   });
 });
 
+// ==================== FOLDERS ROUTES ====================
+app.get('/api/folders', requireAuth, (_req: Request, res: Response) => {
+  try {
+    const folders = db.getFolders();
+    res.json({ success: true, folders });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al obtener carpetas' });
+  }
+});
+
+app.post('/api/folders', requireAuth, (req: Request, res: Response) => {
+  try {
+    const { name, color, icon, description } = req.body;
+    if (!name || !String(name).trim()) {
+      res.status(400).json({ error: 'El nombre de la carpeta es obligatorio' });
+      return;
+    }
+    const folder = db.addFolder({
+      name: String(name).trim(),
+      color: color || 'emerald',
+      icon: icon || 'folder',
+      description: description || '',
+    });
+    res.status(201).json({ success: true, folder });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al crear carpeta' });
+  }
+});
+
+app.put('/api/folders/:id', requireAuth, (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const ok = db.updateFolder(id, req.body);
+    if (!ok) {
+      res.status(404).json({ error: 'Carpeta no encontrada' });
+      return;
+    }
+    res.json({ success: true, folder: db.getFolder(id) });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message });
+  }
+});
+
+app.delete('/api/folders/:id', requireAuth, (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const ok = db.deleteFolder(id);
+    if (!ok) {
+      res.status(404).json({ error: 'Carpeta no encontrada' });
+      return;
+    }
+    res.json({ success: true, message: 'Carpeta eliminada. Los programas se movieron a la vista principal.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message });
+  }
+});
+
 // ==================== SERVICES & STATUS ROUTES ====================
-app.get('/api/services', (_req: Request, res: Response) => {
+app.get('/api/services', requireAuth, (_req: Request, res: Response) => {
   try {
     const services = db.getServices();
     res.json({ success: true, services });
@@ -180,9 +325,9 @@ app.get('/api/services', (_req: Request, res: Response) => {
   }
 });
 
-app.post('/api/services', async (req: Request, res: Response) => {
+app.post('/api/services', requireAuth, async (req: Request, res: Response) => {
   try {
-    const { name, url, category, description, icon, tags } = req.body;
+    const { name, url, category, description, icon, tags, folder_id } = req.body;
     if (!name || !url) {
       res.status(400).json({ error: 'Nombre y URL son campos obligatorios' });
       return;
@@ -195,9 +340,9 @@ app.post('/api/services', async (req: Request, res: Response) => {
       description,
       icon,
       tags: Array.isArray(tags) ? tags : [],
+      folder_id: folder_id || null,
     });
 
-    // Run ping in background/immediate
     const pingResult = await pingService(newService);
     const updated = db.getService(newService.id);
 
@@ -211,7 +356,7 @@ app.post('/api/services', async (req: Request, res: Response) => {
   }
 });
 
-app.put('/api/services/:id', (req: Request, res: Response) => {
+app.put('/api/services/:id', requireAuth, (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const ok = db.updateService(id, req.body);
@@ -226,7 +371,7 @@ app.put('/api/services/:id', (req: Request, res: Response) => {
   }
 });
 
-app.delete('/api/services/:id', (req: Request, res: Response) => {
+app.delete('/api/services/:id', requireAuth, (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const ok = db.deleteService(id);
@@ -240,7 +385,7 @@ app.delete('/api/services/:id', (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/services/:id/check', async (req: Request, res: Response) => {
+app.post('/api/services/:id/check', requireAuth, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const service = db.getService(id);
@@ -256,7 +401,7 @@ app.post('/api/services/:id/check', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/services/check-all', async (_req: Request, res: Response) => {
+app.post('/api/services/check-all', requireAuth, async (_req: Request, res: Response) => {
   try {
     const results = await pingAllServices();
     const services = db.getServices();
@@ -267,6 +412,7 @@ app.post('/api/services/check-all', async (_req: Request, res: Response) => {
   }
 });
 
+// Keep /api/stats available for Docker healthcheck & authenticated dashboard
 app.get('/api/stats', (_req: Request, res: Response) => {
   try {
     const stats = db.getStats();
@@ -277,7 +423,7 @@ app.get('/api/stats', (_req: Request, res: Response) => {
 });
 
 // Incidents history endpoint
-app.get('/api/incidents', (_req: Request, res: Response) => {
+app.get('/api/incidents', requireAuth, (_req: Request, res: Response) => {
   try {
     const incidents = db.getIncidents(50);
     res.json({ success: true, count: incidents.length, incidents });
@@ -286,17 +432,37 @@ app.get('/api/incidents', (_req: Request, res: Response) => {
   }
 });
 
+// Block cloud metadata endpoints against SSRF
+function isBlockedMetadataHost(urlStr: string): boolean {
+  try {
+    const parsed = new URL(urlStr);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === '169.254.169.254' ||
+      host === 'metadata.google.internal' ||
+      host.endsWith('.internal')
+    );
+  } catch {
+    return true;
+  }
+}
+
 // HTTP Deep Inspector tool endpoint
-app.post('/api/inspector/ping', async (req: Request, res: Response) => {
+app.post('/api/inspector/ping', requireAuth, async (req: Request, res: Response) => {
   const { url, method = 'GET' } = req.body;
   if (!url) {
     res.status(400).json({ error: 'URL es requerida' });
     return;
   }
 
-  let targetUrl = url.trim();
+  let targetUrl = String(url).trim();
   if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
     targetUrl = 'https://' + targetUrl;
+  }
+
+  if (isBlockedMetadataHost(targetUrl)) {
+    res.status(400).json({ error: 'URL no permitida por política de seguridad' });
+    return;
   }
 
   const startTime = performance.now();
@@ -308,10 +474,11 @@ app.post('/api/inspector/ping', async (req: Request, res: Response) => {
       method: method === 'HEAD' ? 'HEAD' : 'GET',
       signal: controller.signal,
       headers: {
-        'User-Agent': 'Hermes-Inspector-Tool/1.0 (+https://hermes-launchpad.local)',
+        'User-Agent': 'Launchpad-Inspector-Tool/2.0',
         'Accept': '*/*',
       },
     });
+    await response.body?.cancel().catch(() => {});
 
     clearTimeout(timeoutId);
     const totalTime = Math.round(performance.now() - startTime);
@@ -358,8 +525,8 @@ app.post('/api/inspector/ping', async (req: Request, res: Response) => {
   }
 });
 
-// Database Export & Download
-app.get('/api/database/export', (_req: Request, res: Response) => {
+// Database Export & Download (Admin only)
+app.get('/api/database/export', requireAuth, requireAdmin, (_req: Request, res: Response) => {
   try {
     const data = db.getDatabaseExport();
     res.json({ success: true, ...data });
@@ -368,11 +535,11 @@ app.get('/api/database/export', (_req: Request, res: Response) => {
   }
 });
 
-app.get('/api/database/download', (_req: Request, res: Response) => {
+app.get('/api/database/download', requireAuth, requireAdmin, (_req: Request, res: Response) => {
   try {
     const dbFilePath = process.env.DATABASE_PATH || path.resolve(process.cwd(), 'data/dashboard.sqlite');
     if (fs.existsSync(dbFilePath)) {
-      res.download(dbFilePath, 'hermes-dashboard-backup.sqlite');
+      res.download(dbFilePath, 'launchpad-dashboard-backup.sqlite');
     } else {
       res.status(404).json({ error: 'Archivo de base de datos no encontrado' });
     }
@@ -381,8 +548,7 @@ app.get('/api/database/download', (_req: Request, res: Response) => {
   }
 });
 
-// Wipe services (leaves tables empty as requested)
-app.post('/api/database/wipe-services', (_req: Request, res: Response) => {
+app.post('/api/database/wipe-services', requireAuth, requireAdmin, (_req: Request, res: Response) => {
   try {
     db.clearAllServices();
     res.json({
@@ -396,8 +562,7 @@ app.post('/api/database/wipe-services', (_req: Request, res: Response) => {
   }
 });
 
-// Seed demo services on-demand
-app.post('/api/database/seed-demo', (_req: Request, res: Response) => {
+app.post('/api/database/seed-demo', requireAuth, requireAdmin, (_req: Request, res: Response) => {
   try {
     db.seedDemoServices();
     res.json({
@@ -411,16 +576,47 @@ app.post('/api/database/seed-demo', (_req: Request, res: Response) => {
   }
 });
 
-// ==================== HERMES AGENT ROUTES ====================
-app.post('/api/hermes/chat', async (req: Request, res: Response) => {
+// ==================== LAUNCHPAD AI (OLLAMA) ROUTES ====================
+app.get('/api/ai/config', requireAuth, (_req: Request, res: Response) => {
+  res.json({ success: true, ...getOllamaConfig() });
+});
+
+app.put('/api/ai/config', requireAuth, requireAdmin, (req: Request, res: Response) => {
+  const { baseUrl, model } = req.body;
+  if (baseUrl !== undefined) {
+    db.setSetting('ollama_url', String(baseUrl).trim().replace(/\/+$/, ''));
+  }
+  if (model !== undefined) {
+    db.setSetting('ollama_model', String(model).trim());
+  }
+  res.json({ success: true, ...getOllamaConfig() });
+});
+
+app.get('/api/ai/models', requireAuth, async (_req: Request, res: Response) => {
+  const { baseUrl } = getOllamaConfig();
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    const r = await fetch(`${baseUrl}/api/tags`, { signal: controller.signal });
+    clearTimeout(timeoutId);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const data: any = await r.json();
+    const models = Array.isArray(data?.models) ? data.models.map((m: any) => m.name) : [];
+    res.json({ success: true, connected: true, models });
+  } catch (err: any) {
+    res.json({ success: true, connected: false, models: [], error: err?.message || 'No conectado' });
+  }
+});
+
+const handleAiChat = async (req: Request, res: Response) => {
   try {
     const { message, history } = req.body;
     if (!message) {
-      res.status(400).json({ error: 'El mensaje para Hermes es requerido' });
+      res.status(400).json({ error: 'El mensaje para Launchpad AI es requerido' });
       return;
     }
 
-    const { reply, toolResults } = await processHermesChat(message, history || []);
+    const { reply, toolResults, provider } = await processAiChat(message, history || []);
     const updatedServices = db.getServices();
     const stats = db.getStats();
 
@@ -428,64 +624,72 @@ app.post('/api/hermes/chat', async (req: Request, res: Response) => {
       success: true,
       reply,
       toolResults,
+      provider,
       services: updatedServices,
       stats,
     });
   } catch (err: any) {
-    console.error('Hermes agent chat error:', err);
-    res.status(500).json({ error: err?.message || 'Error en Hermes Agent' });
+    console.error('Launchpad AI chat error:', err);
+    res.status(500).json({ error: err?.message || 'Error en Launchpad AI' });
   }
-});
+};
 
-// Hermes External Tool Schema for outside AI agents
+app.post('/api/ai/chat', requireAuth, handleAiChat);
+app.post('/api/hermes/chat', requireAuth, handleAiChat); // Legacy alias
+
+app.get('/api/ai/tools', (_req: Request, res: Response) => {
+  res.json(getExternalToolSchema());
+});
 app.get('/api/hermes/tools', (_req: Request, res: Response) => {
-  res.json(getHermesExternalToolSchema());
+  res.json(getExternalToolSchema());
 });
 
-// External Hermes API with API Key auth
+// External API with API Key auth (no hardcoded fallback)
 function requireApiKey(req: Request, res: Response, next: NextFunction) {
-  const authHeader = req.headers['authorization'] || req.headers['x-hermes-key'];
+  const authHeader = req.headers['authorization'] || req.headers['x-launchpad-key'] || req.headers['x-hermes-key'];
   let key = '';
   if (typeof authHeader === 'string') {
     key = authHeader.replace(/^Bearer\s+/i, '').trim();
   }
   if (!key || !db.validateApiKey(key)) {
-    // Also allow demo fallback key
-    if (key !== 'hermes_sk_live_99f381ad792e4c81a') {
-      res.status(401).json({ error: 'Clave de API Hermes inválida o no proporcionada' });
-      return;
-    }
+    res.status(401).json({ error: 'Clave de API Launchpad inválida o no proporcionada' });
+    return;
   }
   next();
 }
 
-app.get('/api/hermes/v1/services', requireApiKey, (_req: Request, res: Response) => {
-  const services = db.getServices();
-  res.json({ success: true, count: services.length, services });
-});
+const registerExternalRoutes = (prefix: string) => {
+  app.get(`${prefix}/services`, requireApiKey, (_req: Request, res: Response) => {
+    const services = db.getServices();
+    res.json({ success: true, count: services.length, services });
+  });
 
-app.post('/api/hermes/v1/services', requireApiKey, async (req: Request, res: Response) => {
-  const { name, url, category, description } = req.body;
-  if (!name || !url) {
-    res.status(400).json({ error: 'name y url requeridos' });
-    return;
-  }
-  const s = db.addService({ name, url, category, description });
-  const ping = await pingService(s);
-  res.status(201).json({ success: true, service: db.getService(s.id), ping });
-});
+  app.post(`${prefix}/services`, requireApiKey, async (req: Request, res: Response) => {
+    const { name, url, category, description, folder_id } = req.body;
+    if (!name || !url) {
+      res.status(400).json({ error: 'name y url requeridos' });
+      return;
+    }
+    const s = db.addService({ name, url, category, description, folder_id });
+    const ping = await pingService(s);
+    res.status(201).json({ success: true, service: db.getService(s.id), ping });
+  });
 
-app.get('/api/hermes/v1/status', requireApiKey, (_req: Request, res: Response) => {
-  res.json({ success: true, ...db.getStats() });
-});
+  app.get(`${prefix}/status`, requireApiKey, (_req: Request, res: Response) => {
+    res.json({ success: true, ...db.getStats() });
+  });
+};
 
-app.get('/api/keys', (_req: Request, res: Response) => {
+registerExternalRoutes('/api/launchpad/v1');
+registerExternalRoutes('/api/hermes/v1');
+
+app.get('/api/keys', requireAuth, requireAdmin, (_req: Request, res: Response) => {
   res.json({ success: true, keys: db.getApiKeys() });
 });
 
-app.post('/api/keys', (req: Request, res: Response) => {
+app.post('/api/keys', requireAuth, requireAdmin, (req: Request, res: Response) => {
   const { name } = req.body;
-  const newKey = db.createApiKey(name || 'Hermes Integration Key');
+  const newKey = db.createApiKey(name || 'Launchpad Integration Key');
   res.status(201).json({ success: true, key: newKey });
 });
 
@@ -507,7 +711,6 @@ if (!isProduction) {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {
-    // Fallback to Vite if dist doesn't exist even in production
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false },
@@ -518,5 +721,5 @@ if (!isProduction) {
 }
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`🚀 Hermes Status & URL Dashboard server running on port ${PORT}`);
+  console.log(`🚀 Launchpad Status & URL Dashboard server running on port ${PORT}`);
 });

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { AlertTriangle, Clock, RefreshCw, CheckCircle, ExternalLink, ShieldAlert } from 'lucide-react';
 import { IncidentRecord } from '../../types';
+import { apiFetch } from '../../utils/api';
 
 interface IncidentsViewProps {
   onCheckService: (id: string) => Promise<void>;
@@ -14,7 +15,7 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({ onCheckService }) 
   const fetchIncidents = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/incidents').catch(() => null);
+      const res = await apiFetch('/api/incidents').catch(() => null);
       if (res && res.ok) {
         const data = await res.json().catch(() => null);
         if (data && data.incidents) setIncidents(data.incidents);

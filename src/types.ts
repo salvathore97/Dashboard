@@ -25,7 +25,18 @@ export interface ServiceItem {
   successful_checks: number;
   created_at: string;
   user_id: string;
+  folder_id?: string | null;
   history?: CheckHistory[];
+}
+
+export interface FolderItem {
+  id: string;
+  name: string;
+  color: string;
+  icon: string;
+  description: string;
+  created_at: string;
+  service_count?: number;
 }
 
 export interface SystemStats {
@@ -53,11 +64,12 @@ export interface UserItem {
   created_at: string;
 }
 
-export interface HermesChatMessage {
+export interface AiChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
+  provider?: string;
   toolResults?: Array<{
     tool: string;
     args?: any;
@@ -106,5 +118,5 @@ export type SidebarTab =
   | 'analytics'
   | 'incidents'
   | 'inspector'
-  | 'hermes_hub'
+  | 'ai_hub'
   | 'settings';

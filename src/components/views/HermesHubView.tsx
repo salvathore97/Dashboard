@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Bot, Send, Terminal, Sparkles, CheckCircle2, AlertTriangle, RefreshCw, Code, Copy, Check } from 'lucide-react';
-import { HermesChatMessage, ServiceItem } from '../../types';
+import { Bot, Send, Terminal, Sparkles, CheckCircle2, Code, Copy, Check, Server, Save } from 'lucide-react';
+import { AiChatMessage, ServiceItem } from '../../types';
+import { apiFetch } from '../../utils/api';
 
 interface HermesHubViewProps {
   services: ServiceItem[];
@@ -8,11 +9,11 @@ interface HermesHubViewProps {
 }
 
 export const HermesHubView: React.FC<HermesHubViewProps> = ({ services, onRefreshServices }) => {
-  const [messages, setMessages] = useState<HermesChatMessage[]>([
+  const [messages, setMessages] = useState<AiChatMessage[]>([
     {
       id: 'hub-msg-1',
       role: 'assistant',
-      content: `¡Bienvenido al centro de mando de Hermes Agent! 
+      content: `¡Bienvenido al centro de mando de Launchpad AI (Ollama)! 
 Aquí puedo ayudarte con:
 1. Auditorías de estabilidad en vivo.
 2. Añadir y verificar URLs directamente en tu base de datos SQLite.
@@ -23,17 +24,72 @@ Aquí puedo ayudarte con:
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
+  const [ollamaUrl, setOllamaUrl] = useState('http://localhost:11434');
+  const [ollamaModel, setOllamaModel] = useState('llama3.1');
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [ollamaConnected, setOllamaConnected] = useState<boolean | null>(null);
+  const [savingOllama, setSavingOllama] = useState(false);
+  const [ollamaNotice, setOllamaNotice] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
+  useEffect(() => {
+    apiFetch('/api/ai/config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data) {
+          if (data.baseUrl) setOllamaUrl(data.baseUrl);
+          if (data.model) setOllamaModel(data.model);
+        }
+      })
+      .catch(() => {});
+
+    apiFetch('/api/ai/models')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data) {
+          setOllamaConnected(Boolean(data.connected));
+          if (Array.isArray(data.models)) setAvailableModels(data.models);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSaveOllama = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingOllama(true);
+    setOllamaNotice(null);
+    try {
+      const res = await apiFetch('/api/ai/config', {
+        method: 'PUT',
+        body: JSON.stringify({ baseUrl: ollamaUrl.trim(), model: ollamaModel.trim() }),
+      });
+      if (!res.ok) throw new Error('Solo administradores pueden cambiar la config de Ollama');
+      const modelsRes = await apiFetch('/api/ai/models').then((r) => r.json()).catch(() => null);
+      if (modelsRes) {
+        setOllamaConnected(Boolean(modelsRes.connected));
+        if (Array.isArray(modelsRes.models)) setAvailableModels(modelsRes.models);
+        setOllamaNotice(
+          modelsRes.connected
+            ? `Conectado a Ollama (${modelsRes.models?.length || 0} modelos detectados)`
+            : 'Guardado, pero Ollama no responde en esa URL'
+        );
+      }
+    } catch (err: any) {
+      setOllamaNotice(err?.message || 'Error al guardar configuración');
+    } finally {
+      setSavingOllama(false);
+    }
+  };
+
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || input).trim();
     if (!text || loading) return;
 
-    const userMsg: HermesChatMessage = {
+    const userMsg: AiChatMessage = {
       id: `usr-${Date.now()}`,
       role: 'user',
       content: text,
@@ -50,9 +106,8 @@ Aquí puedo ayudarte con:
         content: m.content,
       }));
 
-      const res = await fetch('/api/hermes/chat', {
+      const res = await apiFetch('/api/ai/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text,
           history: historyForApi,
@@ -65,11 +120,12 @@ Aquí puedo ayudarte con:
 
       const data = await res.json().catch(() => ({ reply: 'No se pudo leer la respuesta' }));
 
-      const botMsg: HermesChatMessage = {
+      const botMsg: AiChatMessage = {
         id: `bot-${Date.now()}`,
         role: 'assistant',
         content: data.reply,
         timestamp: new Date().toLocaleTimeString(),
+        provider: data.provider,
         toolResults: data.toolResults || [],
       };
 
@@ -83,7 +139,7 @@ Aquí puedo ayudarte con:
         {
           id: `bot-err-${Date.now()}`,
           role: 'assistant',
-          content: `Error al comunicar con Hermes Agent: ${err?.message || 'Error de conexión'}.`,
+          content: `Error al comunicar con Launchpad AI: ${err?.message || 'Error de conexión'}.`,
           timestamp: new Date().toLocaleTimeString(),
         },
       ]);
@@ -94,13 +150,13 @@ Aquí puedo ayudarte con:
 
   const samplePythonScript = `import requests
 
-HERMES_API_URL = "http://localhost:3000/api/hermes/v1/services"
-HERMES_API_KEY = "hermes_sk_live_99f381ad792e4c81a"
+const LAUNCHPAD_API_URL = "http://localhost:3000/api/launchpad/v1/services"
+const LAUNCHPAD_API_KEY = "TU_API_KEY_GENERADA_EN_AJUSTES"
 
 # Registrar un nuevo servicio automáticamente en SQLite
 response = requests.post(
-    HERMES_API_URL,
-    headers={"Authorization": f"Bearer {HERMES_API_KEY}"},
+    LAUNCHPAD_API_URL,
+    headers={"Authorization": f"Bearer {LAUNCHPAD_API_KEY}"},
     json={
         "name": "Mi Microservicio Docker",
         "url": "http://localhost:8080/health",
@@ -108,7 +164,7 @@ response = requests.post(
     }
 )
 
-print("Respuesta de Hermes Launchpad:", response.json())
+print("Respuesta de Launchpad:", response.json())
 `;
 
   const copyScript = () => {
@@ -123,7 +179,7 @@ print("Respuesta de Hermes Launchpad:", response.json())
       <div>
         <h2 className="text-xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
           <Bot className="w-5 h-5 text-purple-600" />
-          <span>Hermes AI Hub // Consola Autónoma</span>
+          <span>Launchpad AI Hub // Ollama</span>
         </h2>
         <p className="text-xs text-slate-500 mt-1">
           Asistente inteligente con herramientas para consultar SQLite, ejecutar pings automáticos y gestionar infraestructura.
@@ -170,7 +226,7 @@ print("Respuesta de Hermes Launchpad:", response.json())
                   {m.role === 'assistant' ? (
                     <>
                       <Bot className="w-3 h-3 text-purple-600" />
-                      <span className="font-semibold text-slate-700">Hermes Agent</span>
+                      <span className="font-semibold text-slate-700">Launchpad AI</span>
                     </>
                   ) : (
                     <span className="font-semibold text-slate-700">Tú</span>
@@ -216,7 +272,7 @@ print("Respuesta de Hermes Launchpad:", response.json())
             {loading && (
               <div className="flex items-center gap-2 text-xs text-purple-700 font-mono p-3 bg-purple-50 rounded-xl border border-purple-200">
                 <Bot className="w-4 h-4 animate-spin text-purple-600" />
-                <span>Hermes Agent ejecutando herramientas sobre SQLite...</span>
+                <span>Launchpad AI ejecutando herramientas sobre SQLite...</span>
               </div>
             )}
             <div ref={chatEndRef} />
@@ -236,7 +292,7 @@ print("Respuesta de Hermes Launchpad:", response.json())
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 disabled={loading}
-                placeholder="Pídele a Hermes: 'Agrega https://...' o '¿Qué páginas están lentas?'"
+                placeholder="Pídele a Launchpad AI: 'Agrega https://...' o '¿Qué páginas están lentas?'"
                 className="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20 focus:bg-white transition-all"
               />
               <button
@@ -258,7 +314,7 @@ print("Respuesta de Hermes Launchpad:", response.json())
               <span>Automatización con Python</span>
             </h3>
             <p className="text-xs text-slate-500 mb-3">
-              Usa este script en tu servidor para que reporte automáticamente el estado de tus contenedores o APIs a Hermes Launchpad.
+              Usa este script en tu servidor para que reporte automáticamente el estado de tus contenedores o APIs a Launchpad.
             </p>
 
             <div className="relative">
@@ -276,6 +332,80 @@ print("Respuesta de Hermes Launchpad:", response.json())
           </div>
 
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Server className="w-4 h-4 text-purple-600" />
+                <span>Conexión Ollama</span>
+              </h3>
+              <span
+                className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-bold ${
+                  ollamaConnected
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-amber-50 text-amber-700 border border-amber-200'
+                }`}
+              >
+                {ollamaConnected ? 'Conectado' : 'Modo Local'}
+              </span>
+            </div>
+            <form onSubmit={handleSaveOllama} className="space-y-2.5 text-xs">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  URL de Ollama
+                </label>
+                <input
+                  type="text"
+                  value={ollamaUrl}
+                  onChange={(e) => setOllamaUrl(e.target.value)}
+                  placeholder="http://localhost:11434"
+                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Modelo
+                </label>
+                {availableModels.length > 0 ? (
+                  <select
+                    value={ollamaModel}
+                    onChange={(e) => setOllamaModel(e.target.value)}
+                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg font-mono text-xs"
+                  >
+                    {!availableModels.includes(ollamaModel) && (
+                      <option value={ollamaModel}>{ollamaModel}</option>
+                    )}
+                    {availableModels.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={ollamaModel}
+                    onChange={(e) => setOllamaModel(e.target.value)}
+                    placeholder="llama3.1"
+                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg font-mono text-xs"
+                  />
+                )}
+              </div>
+              {ollamaNotice && (
+                <p className="text-[11px] text-slate-600 bg-slate-50 p-2 rounded-lg border border-slate-200">
+                  {ollamaNotice}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={savingOllama}
+                className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingOllama ? 'Guardando...' : 'Guardar y Probar Ollama'}</span>
+              </button>
+            </form>
+          </div>
+
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
             <h3 className="text-sm font-bold text-slate-900 mb-1 flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-600" />
               <span>Estado del Agente</span>
@@ -286,7 +416,7 @@ print("Respuesta de Hermes Launchpad:", response.json())
             <div className="space-y-2 text-xs font-mono">
               <div className="flex justify-between p-2 rounded-lg bg-slate-50 border border-slate-200">
                 <span className="text-slate-500">Motor IA:</span>
-                <span className="font-bold text-slate-800">Gemini 3.8 Flash / Hermes</span>
+                <span className="font-bold text-slate-800">Ollama ({ollamaModel})</span>
               </div>
               <div className="flex justify-between p-2 rounded-lg bg-slate-50 border border-slate-200">
                 <span className="text-slate-500">Base de Datos:</span>

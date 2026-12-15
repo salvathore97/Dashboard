@@ -6,7 +6,8 @@ import {
   Terminal,
   RotateCcw,
 } from 'lucide-react';
-import { HermesChatMessage } from '../types';
+import { AiChatMessage } from '../types';
+import { apiFetch } from '../utils/api';
 
 interface HermesAgentDrawerProps {
   isOpen: boolean;
@@ -14,11 +15,11 @@ interface HermesAgentDrawerProps {
   onRefreshServices: () => Promise<void>;
 }
 
-const INITIAL_MESSAGES: HermesChatMessage[] = [
+const INITIAL_MESSAGES: AiChatMessage[] = [
   {
     id: 'msg-init',
     role: 'assistant',
-    content: `¡Hola! Soy Hermes Agent, tu asistente de DevOps e infraestructura para este Launchpad.
+    content: `¡Hola! Soy Launchpad AI (conectado a Ollama), tu asistente de DevOps e infraestructura.
 
 Puedo ayudarte a:
 • Monitorear el estado de tus páginas (anillo verde si está activa, rojo si está caída).
@@ -42,7 +43,7 @@ export const HermesAgentDrawer: React.FC<HermesAgentDrawerProps> = ({
   onClose,
   onRefreshServices,
 }) => {
-  const [messages, setMessages] = useState<HermesChatMessage[]>(INITIAL_MESSAGES);
+  const [messages, setMessages] = useState<AiChatMessage[]>(INITIAL_MESSAGES);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -59,7 +60,7 @@ export const HermesAgentDrawer: React.FC<HermesAgentDrawerProps> = ({
     const text = (textToSend || input).trim();
     if (!text || loading) return;
 
-    const userMsg: HermesChatMessage = {
+    const userMsg: AiChatMessage = {
       id: `usr-${Date.now()}`,
       role: 'user',
       content: text,
@@ -76,9 +77,8 @@ export const HermesAgentDrawer: React.FC<HermesAgentDrawerProps> = ({
         content: m.content,
       }));
 
-      const res = await fetch('/api/hermes/chat', {
+      const res = await apiFetch('/api/ai/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text,
           history: historyForApi,
@@ -91,11 +91,12 @@ export const HermesAgentDrawer: React.FC<HermesAgentDrawerProps> = ({
 
       const data = await res.json().catch(() => ({ reply: 'No se pudo leer la respuesta' }));
 
-      const botMsg: HermesChatMessage = {
+      const botMsg: AiChatMessage = {
         id: `bot-${Date.now()}`,
         role: 'assistant',
         content: data.reply,
         timestamp: new Date().toLocaleTimeString(),
+        provider: data.provider,
         toolResults: data.toolResults || [],
       };
 
@@ -111,7 +112,7 @@ export const HermesAgentDrawer: React.FC<HermesAgentDrawerProps> = ({
         {
           id: `bot-err-${Date.now()}`,
           role: 'assistant',
-          content: `Error al comunicar con Hermes Agent: ${err?.message || 'Error de conexión'}.`,
+          content: `Error al comunicar con Launchpad AI: ${err?.message || 'Error de conexión'}.`,
           timestamp: new Date().toLocaleTimeString(),
         },
       ]);
@@ -135,7 +136,7 @@ export const HermesAgentDrawer: React.FC<HermesAgentDrawerProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-bold text-slate-900 tracking-wide font-mono">
-                HERMES AGENT // IA
+                LAUNCHPAD AI // OLLAMA
               </h2>
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
             </div>
@@ -190,7 +191,7 @@ export const HermesAgentDrawer: React.FC<HermesAgentDrawerProps> = ({
               {msg.role === 'assistant' ? (
                 <>
                   <Bot className="w-3 h-3 text-purple-600" />
-                  <span className="font-semibold text-slate-700">Hermes Agent</span>
+                  <span className="font-semibold text-slate-700">Launchpad AI</span>
                 </>
               ) : (
                 <span className="font-semibold text-slate-700">Tú</span>
@@ -249,7 +250,7 @@ export const HermesAgentDrawer: React.FC<HermesAgentDrawerProps> = ({
         {loading && (
           <div className="flex items-center gap-2 text-xs text-purple-700 font-mono p-3 bg-purple-50 rounded-xl border border-purple-200">
             <Bot className="w-4 h-4 animate-spin text-purple-600" />
-            <span>Hermes Agent está procesando y consultando SQLite...</span>
+            <span>Launchpad AI está procesando y consultando SQLite...</span>
           </div>
         )}
 
@@ -270,7 +271,7 @@ export const HermesAgentDrawer: React.FC<HermesAgentDrawerProps> = ({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             disabled={loading}
-            placeholder="Pídele a Hermes: 'Agrega https://...' o 'Verifica estado'"
+            placeholder="Pídele a Launchpad AI: 'Agrega https://...' o 'Verifica estado'"
             className="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20 focus:bg-white transition-all"
           />
           <button
@@ -282,7 +283,7 @@ export const HermesAgentDrawer: React.FC<HermesAgentDrawerProps> = ({
           </button>
         </form>
         <span className="block text-[10px] text-slate-500 font-mono mt-1.5 text-center">
-          Hermes Agent ejecuta herramientas reales sobre SQLite y pings HTTP en vivo.
+          Launchpad AI ejecuta herramientas reales sobre SQLite y pings HTTP en vivo.
         </span>
       </div>
     </div>

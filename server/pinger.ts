@@ -9,7 +9,7 @@ export interface PingResult {
   timestamp: string;
 }
 
-export async function pingService(service: ServiceRecord): Promise<PingResult> {
+export async function pingService(service: ServiceRecord, persistImmediately = true): Promise<PingResult> {
   const startTime = performance.now();
   const timestamp = new Date().toISOString();
 
@@ -26,11 +26,14 @@ export async function pingService(service: ServiceRecord): Promise<PingResult> {
       method: 'GET',
       signal: controller.signal,
       headers: {
-        'User-Agent': 'Hermes-Status-Monitor/1.0 (+https://hermes-launchpad.local)',
+        'User-Agent': 'Launchpad-Status-Monitor/2.0',
         'Accept': '*/*',
       },
       redirect: 'follow',
     });
+
+    // Release response body immediately without downloading large payloads
+    await response.body?.cancel().catch(() => {});
 
     clearTimeout(timeoutId);
     const duration = Math.round(performance.now() - startTime);
@@ -55,11 +58,15 @@ export async function pingService(service: ServiceRecord): Promise<PingResult> {
       timestamp,
     };
 
-    db.recordCheckResult(service.id, {
-      status: result.status,
-      statusCode: result.statusCode,
-      responseTimeMs: result.responseTimeMs,
-    });
+    db.recordCheckResult(
+      service.id,
+      {
+        status: result.status,
+        statusCode: result.statusCode,
+        responseTimeMs: result.responseTimeMs,
+      },
+      persistImmediately
+    );
 
     return result;
   } catch (err: any) {
@@ -76,12 +83,16 @@ export async function pingService(service: ServiceRecord): Promise<PingResult> {
       timestamp,
     };
 
-    db.recordCheckResult(service.id, {
-      status: 'offline',
-      statusCode: result.statusCode,
-      responseTimeMs: result.responseTimeMs,
-      errorMessage: result.errorMessage,
-    });
+    db.recordCheckResult(
+      service.id,
+      {
+        status: 'offline',
+        statusCode: result.statusCode,
+        responseTimeMs: result.responseTimeMs,
+        errorMessage: result.errorMessage,
+      },
+      persistImmediately
+    );
 
     return result;
   }
@@ -89,8 +100,20 @@ export async function pingService(service: ServiceRecord): Promise<PingResult> {
 
 export async function pingAllServices(): Promise<PingResult[]> {
   const services = db.getServices();
-  // Run with reasonable concurrency
-  const results = await Promise.all(services.map((s) => pingService(s)));
+  const CONCURRENCY = 6;
+  const results: PingResult[] = [];
+
+  for (let i = 0; i < services.length; i += CONCURRENCY) {
+    const batch = services.slice(i, i + CONCURRENCY);
+    const batchResults = await Promise.all(batch.map((s) => pingService(s, false)));
+    results.push(...batchResults);
+  }
+
+  // Persist SQLite to disk once per full sweep instead of N times
+  if (services.length > 0) {
+    db.persist();
+  }
+
   return results;
 }
 

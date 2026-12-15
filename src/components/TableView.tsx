@@ -1,17 +1,19 @@
 import React, { useState } from 'react';
-import { ExternalLink, Copy, Check, RefreshCw, Trash2, Zap, Shield } from 'lucide-react';
+import { ExternalLink, Copy, Check, RefreshCw, Trash2, Pencil } from 'lucide-react';
 import { ServiceItem } from '../types';
 
 interface TableViewProps {
   services: ServiceItem[];
   onCheckSingle: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onEdit?: (service: ServiceItem) => void;
 }
 
 export const TableView: React.FC<TableViewProps> = ({
   services,
   onCheckSingle,
   onDelete,
+  onEdit,
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [checkingId, setCheckingId] = useState<string | null>(null);
@@ -169,12 +171,17 @@ export const TableView: React.FC<TableViewProps> = ({
                       >
                         <RefreshCw className={`w-3.5 h-3.5 text-teal-600 ${isChecking ? 'animate-spin' : ''}`} />
                       </button>
+                      {onEdit && (
+                        <button
+                          onClick={() => onEdit(service)}
+                          className="p-1.5 rounded-lg bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 text-slate-600 transition-colors cursor-pointer"
+                          title="Editar programa"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       <button
-                        onClick={() => {
-                          if (window.confirm(`¿Eliminar "${service.name}" de SQLite?`)) {
-                            onDelete(service.id);
-                          }
-                        }}
+                        onClick={() => onDelete(service.id)}
                         className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-400 transition-colors cursor-pointer"
                         title="Eliminar"
                       >

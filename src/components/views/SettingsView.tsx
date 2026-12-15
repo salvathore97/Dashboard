@@ -18,6 +18,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { ApiKeyItem, UserItem } from '../../types';
+import { apiFetch } from '../../utils/api';
 
 interface SettingsViewProps {
   soundEnabled: boolean;
@@ -55,7 +56,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const fetchUsers = async () => {
     try {
-      const res = await fetch('/api/users').catch(() => null);
+      const res = await apiFetch('/api/users').catch(() => null);
       if (res && res.ok) {
         const data = await res.json().catch(() => null);
         if (data && data.users) setUsers(data.users);
@@ -69,9 +70,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     e.preventDefault();
     if (!newUsername.trim() || !newPassword.trim()) return;
     try {
-      const res = await fetch('/api/users', {
+      const res = await apiFetch('/api/users', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           username: newUsername.trim(),
           password: newPassword.trim(),
@@ -95,7 +95,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const fetchKeys = async () => {
     try {
-      const res = await fetch('/api/keys').catch(() => null);
+      const res = await apiFetch('/api/keys').catch(() => null);
       if (res && res.ok) {
         const data = await res.json().catch(() => null);
         if (data && data.keys) setKeys(data.keys);
@@ -109,9 +109,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     e.preventDefault();
     if (!newKeyName.trim()) return;
     try {
-      const res = await fetch('/api/keys', {
+      const res = await apiFetch('/api/keys', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: newKeyName.trim() }),
       }).catch(() => null);
       if (res && res.ok) {
@@ -135,13 +134,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleExportJson = async () => {
     setIsExporting(true);
     try {
-      const res = await fetch('/api/database/export');
+      const res = await apiFetch('/api/database/export');
       const data = await res.json();
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `hermes-launchpad-backup-${new Date().toISOString().split('T')[0]}.json`;
+      a.download = `launchpad-backup-${new Date().toISOString().split('T')[0]}.json`;
       a.click();
       URL.revokeObjectURL(url);
     } finally {
@@ -156,7 +155,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsWiping(true);
     setStatusNotice(null);
     try {
-      const res = await fetch('/api/database/wipe-services', { method: 'POST' }).catch(() => null);
+      const res = await apiFetch('/api/database/wipe-services', { method: 'POST' }).catch(() => null);
       if (res && res.ok) {
         setStatusNotice('Base de datos SQLite limpiada. Todas las tablas de programas están vacías.');
         if (onRefreshData) await onRefreshData();
@@ -170,7 +169,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsSeeding(true);
     setStatusNotice(null);
     try {
-      const res = await fetch('/api/database/seed-demo', { method: 'POST' }).catch(() => null);
+      const res = await apiFetch('/api/database/seed-demo', { method: 'POST' }).catch(() => null);
       if (res && res.ok) {
         setStatusNotice('Datos de demostración agregados a SQLite con éxito.');
         if (onRefreshData) await onRefreshData();
@@ -377,7 +376,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
         <h3 className="text-sm font-bold text-slate-900 pb-3 border-b border-slate-100 mb-4 flex items-center gap-2">
           <Key className="w-4 h-4 text-amber-500" />
-          <span>Claves API de Hermes Agent</span>
+          <span>Claves API de Launchpad</span>
         </h3>
 
         <div className="space-y-2 mb-4">

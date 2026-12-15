@@ -11,9 +11,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [authConfig, setAuthConfig] = useState<{ allowDemo: boolean; defaultAdminUser: string }>({
+  const [authConfig, setAuthConfig] = useState<{ allowDemo: boolean }>({
     allowDemo: true,
-    defaultAdminUser: 'admin',
   });
 
   useEffect(() => {
@@ -22,9 +21,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       .then((data) => {
         if (data && typeof data.allowDemo === 'boolean') {
           setAuthConfig(data);
-          if (!username && data.defaultAdminUser) {
-            setUsername(data.defaultAdminUser);
-          }
         }
       })
       .catch(() => {});
@@ -50,7 +46,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Credenciales inválidas');
 
-      onLoginSuccess(data.user);
+      onLoginSuccess({ ...data.user, token: data.token });
     } catch (err: any) {
       setError(err?.message || 'Error al conectar con el servidor');
     } finally {
@@ -69,15 +65,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Error al iniciar demo');
 
-      onLoginSuccess(data.user);
+      onLoginSuccess({ ...data.user, token: data.token });
     } catch (err: any) {
-      // Fallback local demo session
-      onLoginSuccess({
-        id: 'usr-demo-local',
-        username: 'Invitado Demo',
-        role: 'demo',
-        isDemo: true,
-      });
+      setError(err?.message || 'No se pudo iniciar el modo demo');
     } finally {
       setLoading(false);
     }
@@ -95,18 +85,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         <div className="text-center mb-8">
           <div className="inline-flex items-center gap-2.5 px-3 py-1 rounded-full bg-white border border-slate-200 mb-4 shadow-sm text-xs font-mono text-emerald-700">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>HERMES SYSTEM v1.4</span>
+            <span>LAUNCHPAD SYSTEM v2.0</span>
             <span className="text-slate-300">·</span>
             <span>SQLITE READY</span>
           </div>
 
           <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-950 flex items-center justify-center gap-3">
             <span className="bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 bg-clip-text text-transparent">
-              Hermes Launchpad
+              Launchpad
             </span>
           </h1>
           <p className="mt-2 text-sm text-slate-600">
-            Dashboard para alojar tus URLs, con anillos de salud en tiempo real, base de datos SQLite y agente IA Hermes.
+            Dashboard para alojar tus URLs en carpetas, con anillos de salud en tiempo real, base de datos SQLite y asistente Ollama AI.
           </p>
         </div>
 
@@ -125,7 +115,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                 </span>
               </div>
               <p className="text-xs text-slate-600 mb-3 leading-relaxed">
-                Ingresa al instante en Modo Demo con programas precargados, estado de anillo verde/rojo y asistente Hermes listo.
+                Ingresa al instante en Modo Demo con programas precargados, estado de anillo verde/rojo y asistente Launchpad AI listo.
               </p>
               <button
                 type="button"
@@ -167,7 +157,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder={authConfig.defaultAdminUser || 'admin'}
+                placeholder="admin"
                 className="w-full px-3.5 py-2.5 bg-slate-50/80 border border-slate-300 rounded-lg text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 focus:bg-white transition-all font-mono"
               />
             </div>
@@ -199,7 +189,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
               <button
                 type="button"
                 onClick={() => {
-                  setUsername(authConfig.defaultAdminUser || 'admin');
+                  setUsername('admin');
                   setPassword('admin123');
                 }}
                 className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 underline cursor-pointer ml-2"
@@ -240,7 +230,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
 
         {/* Footer info */}
         <p className="text-center text-xs text-slate-500 mt-6 font-mono">
-          Hermes Launchpad · Despliegue listo para Coolify y GitHub
+          Launchpad · Despliegue listo para Coolify y GitHub
         </p>
       </div>
     </div>

@@ -15,8 +15,16 @@ import {
   LayoutGrid,
   Table as TableIcon,
   Menu,
+  FolderPlus,
+  Folder,
+  ArrowLeft,
+  Pencil,
+  Trash2,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
-import { ServiceItem, SystemStats, UserSession, SidebarTab } from './types';
+import { ServiceItem, FolderItem, SystemStats, UserSession, SidebarTab } from './types';
+import { apiFetch, getStoredSession, setStoredSession, clearStoredSession } from './utils/api';
 import { Sidebar } from './components/Sidebar';
 import { CommandPalette } from './components/CommandPalette';
 import { StatsOverview } from './components/StatsOverview';
@@ -28,6 +36,7 @@ import { InspectorView } from './components/views/InspectorView';
 import { HermesHubView } from './components/views/HermesHubView';
 import { SettingsView } from './components/views/SettingsView';
 import { AddServiceModal } from './components/AddServiceModal';
+import { FolderModal } from './components/FolderModal';
 import { HermesAgentDrawer } from './components/HermesAgentDrawer';
 import { ApiDocsModal } from './components/ApiDocsModal';
 import { LoginScreen } from './components/LoginScreen';
@@ -43,17 +52,12 @@ const DEFAULT_STATS: SystemStats = {
 };
 
 export default function App() {
-  const [user, setUser] = useState<UserSession | null>(() => {
-    try {
-      const stored = localStorage.getItem('hermes_user_session');
-      return stored ? JSON.parse(stored) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [user, setUser] = useState<UserSession | null>(() => getStoredSession());
 
   const [currentTab, setCurrentTab] = useState<SidebarTab>('launchpad');
   const [services, setServices] = useState<ServiceItem[]>([]);
+  const [folders, setFolders] = useState<FolderItem[]>([]);
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [stats, setStats] = useState<SystemStats>(DEFAULT_STATS);
   const [loading, setLoading] = useState(true);
 
@@ -67,11 +71,20 @@ export default function App() {
 
   // Modals & Panels
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [editingService, setEditingService] = useState<ServiceItem | null>(null);
+  const [isFolderModalOpen, setIsFolderModalOpen] = useState(false);
+  const [editingFolder, setEditingFolder] = useState<FolderItem | null>(null);
   const [isHermesOpen, setIsHermesOpen] = useState(false);
   const [isApiModalOpen, setIsApiModalOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isCheckingAll, setIsCheckingAll] = useState(false);
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const showToast = useCallback((type: 'success' | 'error', message: string) => {
+    setToast({ type, message });
+    setTimeout(() => setToast((prev) => (prev?.message === message ? null : prev)), 3500);
+  }, []);
 
   // Sound and monitoring settings
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -102,12 +115,13 @@ export default function App() {
     }
   }, [soundEnabled]);
 
-  // Load services & stats with graceful error handling
+  // Load services, folders & stats with auth
   const fetchServicesAndStats = useCallback(async () => {
     try {
-      const [resServices, resStats] = await Promise.all([
-        fetch('/api/services').catch(() => null),
-        fetch('/api/stats').catch(() => null),
+      const [resServices, resStats, resFolders] = await Promise.all([
+        apiFetch('/api/services').catch(() => null),
+        apiFetch('/api/stats').catch(() => null),
+        apiFetch('/api/folders').catch(() => null),
       ]);
 
       if (resServices && resServices.ok) {
@@ -116,11 +130,16 @@ export default function App() {
           setServices(dataServices.services);
         }
       }
+      if (resFolders && resFolders.ok) {
+        const dataFolders = await resFolders.json().catch(() => null);
+        if (dataFolders && Array.isArray(dataFolders.folders)) {
+          setFolders(dataFolders.folders);
+        }
+      }
       if (resStats && resStats.ok) {
         const dataStats = await resStats.json().catch(() => null);
         if (dataStats && dataStats.stats) {
           const currentStats: SystemStats = dataStats.stats;
-          // Trigger alert if new offline service appeared
           if (currentStats.offline > prevOfflineCount.current && prevOfflineCount.current > 0) {
             playAlertSound();
           }
@@ -134,6 +153,12 @@ export default function App() {
       setLoading(false);
     }
   }, [playAlertSound]);
+
+  useEffect(() => {
+    const onUnauthorized = () => setUser(null);
+    window.addEventListener('launchpad:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('launchpad:unauthorized', onUnauthorized);
+  }, []);
 
   useEffect(() => {
     if (user) {
@@ -158,25 +183,17 @@ export default function App() {
 
   const handleLoginSuccess = (newUser: UserSession) => {
     setUser(newUser);
-    try {
-      localStorage.setItem('hermes_user_session', JSON.stringify(newUser));
-    } catch {
-      // ignore
-    }
+    setStoredSession(newUser);
   };
 
   const handleLogout = () => {
     setUser(null);
-    try {
-      localStorage.removeItem('hermes_user_session');
-    } catch {
-      // ignore
-    }
+    clearStoredSession();
   };
 
   const handleCheckSingle = async (id: string) => {
     try {
-      const res = await fetch(`/api/services/${id}/check`, { method: 'POST' }).catch(() => null);
+      const res = await apiFetch(`/api/services/${id}/check`, { method: 'POST' }).catch(() => null);
       if (res && res.ok) {
         const data = await res.json().catch(() => null);
         if (data && data.service) {
@@ -184,44 +201,52 @@ export default function App() {
             prev.map((s) => (s.id === id ? { ...s, ...data.service } : s))
           );
         }
-        const resStats = await fetch('/api/stats').catch(() => null);
+        const resStats = await apiFetch('/api/stats').catch(() => null);
         if (resStats && resStats.ok) {
           const statsData = await resStats.json().catch(() => null);
           if (statsData && statsData.stats) {
             setStats(statsData.stats);
           }
         }
+      } else {
+        showToast('error', 'No se pudo verificar el servicio');
       }
     } catch {
-      // ignore error
+      showToast('error', 'Error de red al verificar servicio');
     }
   };
 
   const handleDeleteService = async (id: string) => {
     try {
-      const res = await fetch(`/api/services/${id}`, { method: 'DELETE' }).catch(() => null);
+      const res = await apiFetch(`/api/services/${id}`, { method: 'DELETE' }).catch(() => null);
       if (res && res.ok) {
         setServices((prev) => prev.filter((s) => s.id !== id));
+        showToast('success', 'Programa eliminado');
         fetchServicesAndStats();
+      } else {
+        showToast('error', 'No se pudo eliminar el programa');
       }
     } catch {
-      // ignore error
+      showToast('error', 'Error de red al eliminar');
     }
   };
 
   const handleRefreshAll = async () => {
     setIsCheckingAll(true);
     try {
-      const res = await fetch('/api/services/check-all', { method: 'POST' }).catch(() => null);
+      const res = await apiFetch('/api/services/check-all', { method: 'POST' }).catch(() => null);
       if (res && res.ok) {
         const data = await res.json().catch(() => null);
         if (data) {
           if (data.services) setServices(data.services);
           if (data.stats) setStats(data.stats);
+          showToast('success', 'Verificación completa finalizada');
         }
+      } else {
+        showToast('error', 'Error al verificar todos los servicios');
       }
     } catch {
-      // ignore error
+      showToast('error', 'Error de conexión al verificar');
     } finally {
       setIsCheckingAll(false);
     }
@@ -229,15 +254,48 @@ export default function App() {
 
   const handleServiceAdded = (newService: ServiceItem) => {
     setServices((prev) => [newService, ...prev]);
+    showToast('success', `"${newService.name}" agregado`);
     fetchServicesAndStats();
+  };
+
+  const handleServiceUpdated = (updatedService: ServiceItem) => {
+    setServices((prev) => prev.map((s) => (s.id === updatedService.id ? updatedService : s)));
+    showToast('success', `"${updatedService.name}" actualizado`);
+    fetchServicesAndStats();
+  };
+
+  const handleFolderSaved = (folder: FolderItem, isEdit: boolean) => {
+    if (isEdit) {
+      setFolders((prev) => prev.map((f) => (f.id === folder.id ? { ...f, ...folder } : f)));
+      showToast('success', `Carpeta "${folder.name}" actualizada`);
+    } else {
+      setFolders((prev) => [...prev, folder]);
+      showToast('success', `Carpeta "${folder.name}" creada`);
+    }
+    fetchServicesAndStats();
+  };
+
+  const handleDeleteFolder = async (folder: FolderItem) => {
+    try {
+      const res = await apiFetch(`/api/folders/${folder.id}`, { method: 'DELETE' });
+      if (res.ok) {
+        if (selectedFolderId === folder.id) setSelectedFolderId(null);
+        setFolders((prev) => prev.filter((f) => f.id !== folder.id));
+        showToast('success', `Carpeta "${folder.name}" eliminada (programas movidos a principal)`);
+        fetchServicesAndStats();
+      } else {
+        showToast('error', 'No se pudo eliminar la carpeta');
+      }
+    } catch {
+      showToast('error', 'Error de conexión al eliminar carpeta');
+    }
   };
 
   const handleQuickSaveFromInspector = async (name: string, url: string) => {
     try {
-      const res = await fetch('/api/services', {
+      const res = await apiFetch('/api/services', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, url, category: 'Inspector' }),
+        body: JSON.stringify({ name, url, category: 'Inspector', folder_id: selectedFolderId }),
       });
       const data = await res.json();
       if (data.service) {
@@ -260,6 +318,14 @@ export default function App() {
   // Filtered services
   const filteredServices = useMemo(() => {
     return services.filter((s) => {
+      if (selectedFolderId !== null) {
+        if (selectedFolderId === '__none__') {
+          if (s.folder_id) return false;
+        } else if (s.folder_id !== selectedFolderId) {
+          return false;
+        }
+      }
+
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
         const matchesName = s.name.toLowerCase().includes(query);
@@ -281,7 +347,7 @@ export default function App() {
 
       return true;
     });
-  }, [services, searchQuery, selectedCategory, statusFilter]);
+  }, [services, selectedFolderId, searchQuery, selectedCategory, statusFilter]);
 
   if (!user) {
     return <LoginScreen onLoginSuccess={handleLoginSuccess} />;
@@ -344,7 +410,7 @@ export default function App() {
                 {currentTab === 'analytics' && '📊 Métricas & Uptime'}
                 {currentTab === 'incidents' && '⚠️ Registro de Caídas'}
                 {currentTab === 'inspector' && '⚡ Inspector HTTP'}
-                {currentTab === 'hermes_hub' && '🤖 Hermes AI Hub'}
+                {currentTab === 'ai_hub' && '🤖 Launchpad AI Hub'}
                 {currentTab === 'settings' && '⚙️ Ajustes & SQLite'}
               </span>
             </div>
@@ -374,9 +440,25 @@ export default function App() {
               </span>
             </button>
 
+            {/* New folder button */}
+            <button
+              onClick={() => {
+                setEditingFolder(null);
+                setIsFolderModalOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold text-xs transition-all shadow-2xs cursor-pointer"
+              title="Crear nueva carpeta"
+            >
+              <FolderPlus className="w-4 h-4 text-emerald-600" />
+              <span className="hidden sm:inline">Nueva Carpeta</span>
+            </button>
+
             {/* Add program */}
             <button
-              onClick={() => setIsAddModalOpen(true)}
+              onClick={() => {
+                setEditingService(null);
+                setIsAddModalOpen(true);
+              }}
               className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-all shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4 stroke-[3]" />
@@ -384,11 +466,11 @@ export default function App() {
               <span className="sm:hidden">Nuevo</span>
             </button>
 
-            {/* Hermes Drawer Trigger */}
+            {/* Launchpad AI Drawer Trigger */}
             <button
               onClick={() => setIsHermesOpen(true)}
               className="p-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 transition-colors shadow-2xs cursor-pointer relative"
-              title="Abrir Hermes Agent IA"
+              title="Abrir Launchpad AI (Ollama)"
             >
               <Bot className="w-4 h-4" />
               <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-purple-500 animate-pulse" />
@@ -403,6 +485,127 @@ export default function App() {
             <div className="space-y-6">
               {/* Global Health Overview */}
               <StatsOverview stats={stats} />
+
+              {/* Folders Section / Breadcrumb */}
+              {selectedFolderId === null ? (
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-2">
+                      <Folder className="w-4 h-4 text-emerald-600" />
+                      <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 font-mono">
+                        Carpetas ({folders.length})
+                      </h2>
+                    </div>
+                    <button
+                      onClick={() => {
+                        setEditingFolder(null);
+                        setIsFolderModalOpen(true);
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold cursor-pointer"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5" />
+                      <span>Agregar Carpeta</span>
+                    </button>
+                  </div>
+
+                  {folders.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      Aún no tienes carpetas. Crea una para agrupar tus programas por proyecto o entorno.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                      {folders.map((folder) => {
+                        const folderServices = services.filter((s) => s.folder_id === folder.id);
+                        const offlineCount = folderServices.filter((s) => s.status === 'offline').length;
+                        const colorMap: Record<string, string> = {
+                          emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                          sky: 'bg-sky-50 text-sky-700 border-sky-200',
+                          purple: 'bg-purple-50 text-purple-700 border-purple-200',
+                          amber: 'bg-amber-50 text-amber-700 border-amber-200',
+                          rose: 'bg-rose-50 text-rose-700 border-rose-200',
+                          slate: 'bg-slate-100 text-slate-700 border-slate-300',
+                        };
+                        const badgeCls = colorMap[folder.color] || colorMap.emerald;
+
+                        return (
+                          <div
+                            key={folder.id}
+                            onClick={() => setSelectedFolderId(folder.id)}
+                            className="group relative p-3 rounded-xl border border-slate-200 hover:border-emerald-400 bg-slate-50/70 hover:bg-white transition-all cursor-pointer shadow-2xs"
+                          >
+                            <div className="flex items-start justify-between gap-1 mb-2">
+                              <div className={`p-2 rounded-lg border ${badgeCls}`}>
+                                <Folder className="w-4 h-4" />
+                              </div>
+                              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setEditingFolder(folder);
+                                    setIsFolderModalOpen(true);
+                                  }}
+                                  title="Editar carpeta"
+                                  className="p-1 rounded hover:bg-slate-200 text-slate-500"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteFolder(folder);
+                                  }}
+                                  title="Eliminar carpeta"
+                                  className="p-1 rounded hover:bg-rose-100 text-slate-500 hover:text-rose-600"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="font-bold text-xs text-slate-900 truncate">{folder.name}</div>
+                            <div className="text-[11px] text-slate-500 font-mono mt-0.5 flex items-center justify-between">
+                              <span>{folderServices.length} prog.</span>
+                              {offlineCount > 0 && (
+                                <span className="text-rose-600 font-bold">{offlineCount} caídos</span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="bg-white border border-emerald-200 rounded-2xl p-3.5 shadow-xs flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => setSelectedFolderId(null)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Todas las carpetas</span>
+                    </button>
+                    <div className="flex items-center gap-2">
+                      <Folder className="w-4 h-4 text-emerald-600" />
+                      <span className="font-bold text-sm text-slate-900">
+                        {folders.find((f) => f.id === selectedFolderId)?.name || 'Carpeta'}
+                      </span>
+                      <span className="text-xs font-mono text-slate-500">
+                        ({filteredServices.length} programas)
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => {
+                      setEditingService(null);
+                      setIsAddModalOpen(true);
+                    }}
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer shadow-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                    <span>Agregar Programa en esta Carpeta</span>
+                  </button>
+                </div>
+              )}
 
               {/* Search, Filter Bar and View Switcher */}
               <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
@@ -555,6 +758,10 @@ export default function App() {
                       service={service}
                       onCheckSingle={handleCheckSingle}
                       onDelete={handleDeleteService}
+                      onEdit={(srv) => {
+                        setEditingService(srv);
+                        setIsAddModalOpen(true);
+                      }}
                     />
                   ))}
                 </div>
@@ -563,6 +770,10 @@ export default function App() {
                   services={filteredServices}
                   onCheckSingle={handleCheckSingle}
                   onDelete={handleDeleteService}
+                  onEdit={(srv) => {
+                    setEditingService(srv);
+                    setIsAddModalOpen(true);
+                  }}
                 />
               )}
             </div>
@@ -583,8 +794,8 @@ export default function App() {
             <InspectorView onSaveToLaunchpad={handleQuickSaveFromInspector} />
           )}
 
-          {/* TAB: HERMES HUB */}
-          {currentTab === 'hermes_hub' && (
+          {/* TAB: LAUNCHPAD AI HUB */}
+          {currentTab === 'ai_hub' && (
             <HermesHubView
               services={services}
               onRefreshServices={fetchServicesAndStats}
@@ -613,8 +824,25 @@ export default function App() {
 
       <AddServiceModal
         isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
+        onClose={() => {
+          setIsAddModalOpen(false);
+          setEditingService(null);
+        }}
         onServiceAdded={handleServiceAdded}
+        onServiceUpdated={handleServiceUpdated}
+        editingService={editingService}
+        folders={folders}
+        defaultFolderId={selectedFolderId && selectedFolderId !== '__none__' ? selectedFolderId : null}
+      />
+
+      <FolderModal
+        isOpen={isFolderModalOpen}
+        onClose={() => {
+          setIsFolderModalOpen(false);
+          setEditingFolder(null);
+        }}
+        onSaved={handleFolderSaved}
+        editingFolder={editingFolder}
       />
 
       <HermesAgentDrawer
@@ -627,6 +855,18 @@ export default function App() {
         isOpen={isApiModalOpen}
         onClose={() => setIsApiModalOpen(false)}
       />
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs font-semibold bg-white border-slate-200 text-slate-900">
+          {toast.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          )}
+          <span>{toast.message}</span>
+        </div>
+      )}
     </div>
   );
 }

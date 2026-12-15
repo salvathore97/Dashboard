@@ -1,0 +1,434 @@
+import { db } from './db.js';
+import { pingService, pingAllServices } from './pinger.js';
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  toolCalls?: Array<{
+    name: string;
+    args: any;
+    result?: any;
+  }>;
+}
+
+export function getOllamaConfig() {
+  const baseUrl =
+    db.getSetting('ollama_url') ||
+    process.env.OLLAMA_BASE_URL ||
+    'http://localhost:11434';
+  const model =
+    db.getSetting('ollama_model') ||
+    process.env.OLLAMA_MODEL ||
+    'llama3.1';
+  return {
+    baseUrl: baseUrl.replace(/\/+$/, ''),
+    model,
+  };
+}
+
+const ollamaTools = [
+  {
+    type: 'function',
+    function: {
+      name: 'list_services',
+      description:
+        'Obtiene la lista completa de programas y páginas web registradas en el Launchpad con su estado actual (online, offline, degraded), latencia y porcentaje de estabilidad.',
+      parameters: {
+        type: 'object',
+        properties: {
+          filter: {
+            type: 'string',
+            description: 'Opcional: filtrar por "online", "offline" o categoría.',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'add_service',
+      description:
+        'Registra un nuevo programa o URL web en SQLite y realiza un chequeo inmediato de salud.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Nombre del programa o servicio' },
+          url: { type: 'string', description: 'URL completa con https:// o http://' },
+          category: { type: 'string', description: 'Categoría opcional' },
+          description: { type: 'string', description: 'Descripción breve' },
+        },
+        required: ['name', 'url'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'check_service_status',
+      description:
+        'Ejecuta un ping en tiempo real a un programa o URL existente para verificar su estado y latencia.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name_or_url: { type: 'string', description: 'Nombre o URL del servicio a verificar' },
+        },
+        required: ['name_or_url'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_service',
+      description: 'Elimina un programa o URL de la base de datos SQLite.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Nombre exacto o aproximado del programa a eliminar' },
+        },
+        required: ['name'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_system_status',
+      description:
+        'Obtiene un resumen global del estado del sistema: total de programas, activos, caídos y latencia promedio.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
+];
+
+async function executeTool(name: string, args: any = {}) {
+  switch (name) {
+    case 'list_services': {
+      const all = db.getServices();
+      const filtered = args.filter
+        ? all.filter(
+            (s) =>
+              s.status === args.filter ||
+              s.category.toLowerCase().includes(String(args.filter).toLowerCase())
+          )
+        : all;
+      return {
+        count: filtered.length,
+        services: filtered.map((s) => ({
+          id: s.id,
+          name: s.name,
+          url: s.url,
+          category: s.category,
+          status: s.status,
+          latency_ms: s.last_response_time_ms,
+          uptime_percent: s.uptime_percentage,
+          last_checked: s.last_checked_at,
+        })),
+      };
+    }
+
+    case 'add_service': {
+      const added = db.addService({
+        name: args.name,
+        url: args.url,
+        category: args.category || 'General',
+        description: args.description || '',
+      });
+      const checkResult = await pingService(added);
+      const updated = db.getService(added.id);
+      return {
+        success: true,
+        message: `Servicio "${args.name}" agregado y guardado en SQLite.`,
+        service: updated,
+        initialPing: checkResult,
+      };
+    }
+
+    case 'check_service_status': {
+      const query = String(args.name_or_url || '').toLowerCase();
+      const all = db.getServices();
+      const matched = all.find(
+        (s) => s.name.toLowerCase().includes(query) || s.url.toLowerCase().includes(query)
+      );
+      if (!matched) {
+        return {
+          success: false,
+          error: `No se encontró ningún servicio registrado que coincida con "${args.name_or_url}".`,
+        };
+      }
+      const result = await pingService(matched);
+      return {
+        success: true,
+        service: matched.name,
+        url: matched.url,
+        status: result.status,
+        statusCode: result.statusCode,
+        responseTimeMs: result.responseTimeMs,
+        errorMessage: result.errorMessage,
+        uptime_percent: matched.uptime_percentage,
+      };
+    }
+
+    case 'delete_service': {
+      const query = String(args.name || '').toLowerCase();
+      const all = db.getServices();
+      const matched = all.find((s) => s.name.toLowerCase().includes(query));
+      if (!matched) {
+        return { success: false, error: `No se encontró servicio con nombre "${args.name}".` };
+      }
+      db.deleteService(matched.id);
+      return { success: true, message: `Servicio "${matched.name}" eliminado correctamente.` };
+    }
+
+    case 'get_system_status': {
+      const stats = db.getStats();
+      const all = db.getServices();
+      const offlineNames = all.filter((s) => s.status === 'offline').map((s) => s.name);
+      return {
+        ...stats,
+        offlineServices: offlineNames,
+      };
+    }
+
+    default:
+      return { error: `Herramienta desconocida: ${name}` };
+  }
+}
+
+export async function processAiChat(
+  userMessage: string,
+  history: AiChatMessage[] = []
+): Promise<{ reply: string; toolResults: any[]; provider: string }> {
+  const { baseUrl, model } = getOllamaConfig();
+
+  const systemInstruction = `
+Eres Launchpad AI, un asistente especializado en DevOps y monitoreo de infraestructura web y aplicaciones.
+Tu misión es gestionar el dashboard de URLs y programas del usuario almacenados en SQLite.
+Capacidades:
+- Monitorear páginas web y APIs.
+- Mostrar si están activos (anillo verde), caídos (anillo rojo) o degradados (amarillo).
+- Agregar nuevas URLs y probarlas de inmediato.
+- Consultar estabilidad, uptime y latencia.
+- Eliminar servicios cuando el usuario lo solicite.
+
+Instrucciones:
+- Responde siempre de forma amigable, profesional y concisa en español.
+- Utiliza las herramientas (tools) disponibles para consultar la base de datos o modificar los servicios en SQLite.
+- Cuando agregues una página, infórmale al usuario si el primer chequeo fue exitoso y su latencia.
+  `.trim();
+
+  const messages: any[] = [
+    { role: 'system', content: systemInstruction },
+    ...history.slice(-6).map((m) => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: m.content,
+    })),
+    { role: 'user', content: userMessage },
+  ];
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
+
+    const res = await fetch(`${baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model,
+        messages,
+        tools: ollamaTools,
+        stream: false,
+      }),
+    });
+    clearTimeout(timeoutId);
+
+    if (!res.ok) {
+      throw new Error(`Ollama respondió con HTTP ${res.status}`);
+    }
+
+    const data: any = await res.json();
+    const assistantMessage = data?.message;
+    const toolCalls = assistantMessage?.tool_calls;
+
+    if (Array.isArray(toolCalls) && toolCalls.length > 0) {
+      const executedResults: any[] = [];
+      const followUpMessages: any[] = [...messages, assistantMessage];
+
+      for (const call of toolCalls) {
+        const fnName = call?.function?.name;
+        let fnArgs = call?.function?.arguments || {};
+        if (typeof fnArgs === 'string') {
+          try {
+            fnArgs = JSON.parse(fnArgs);
+          } catch {
+            fnArgs = {};
+          }
+        }
+        if (!fnName) continue;
+        const result = await executeTool(fnName, fnArgs);
+        executedResults.push({ tool: fnName, args: fnArgs, result });
+        followUpMessages.push({
+          role: 'tool',
+          content: JSON.stringify(result),
+        });
+      }
+
+      const followUpController = new AbortController();
+      const followUpTimeout = setTimeout(() => followUpController.abort(), 30000);
+
+      const followUpRes = await fetch(`${baseUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: followUpController.signal,
+        body: JSON.stringify({
+          model,
+          messages: followUpMessages,
+          stream: false,
+        }),
+      });
+      clearTimeout(followUpTimeout);
+
+      if (followUpRes.ok) {
+        const followUpData: any = await followUpRes.json();
+        return {
+          reply:
+            followUpData?.message?.content ||
+            'Operación completada con éxito por Launchpad AI.',
+          toolResults: executedResults,
+          provider: `ollama:${model}`,
+        };
+      }
+
+      return {
+        reply: 'Operación ejecutada en SQLite con éxito.',
+        toolResults: executedResults,
+        provider: `ollama:${model}`,
+      };
+    }
+
+    return {
+      reply:
+        assistantMessage?.content ||
+        'Entendido. ¿En qué más puedo ayudarte con tus programas y URLs?',
+      toolResults: [],
+      provider: `ollama:${model}`,
+    };
+  } catch (error: any) {
+    console.warn(
+      `[Launchpad AI] Ollama no disponible (${baseUrl}, modelo ${model}): ${error?.message}. Usando modo determinista.`
+    );
+    const fallback = await handleDeterministicAgent(userMessage);
+    return { ...fallback, provider: 'deterministic-fallback' };
+  }
+}
+
+async function handleDeterministicAgent(
+  userMessage: string
+): Promise<{ reply: string; toolResults: any[] }> {
+  const msg = userMessage.toLowerCase().trim();
+  const toolResults: any[] = [];
+
+  const urlRegex = /(https?:\/\/[^\s]+)/i;
+  const urlMatch = userMessage.match(urlRegex);
+
+  if (
+    (msg.includes('agrega') ||
+      msg.includes('agregar') ||
+      msg.includes('añade') ||
+      msg.includes('anade')) &&
+    urlMatch
+  ) {
+    const url = urlMatch[1];
+    let name = 'Nueva Página';
+    try {
+      const parsedUrl = new URL(url);
+      name = parsedUrl.hostname.replace('www.', '').split('.')[0];
+      name = name.charAt(0).toUpperCase() + name.slice(1);
+    } catch {
+      // ignore
+    }
+
+    const added: any = await executeTool('add_service', {
+      name,
+      url,
+      category: 'General',
+      description: 'Agregado mediante Launchpad AI',
+    });
+    toolResults.push({ tool: 'add_service', args: { name, url }, result: added });
+
+    const initialStatus = added?.initialPing?.status || 'online';
+    const initialLatency = added?.initialPing?.responseTimeMs ?? 100;
+    const statusText =
+      initialStatus === 'online' ? 'activo (anillo verde)' : 'con error (anillo rojo)';
+    return {
+      reply: `Launchpad AI (modo local): He agregado "${name}" (${url}) a la base de datos SQLite. El estado inicial es ${statusText} con tiempo de respuesta de ${initialLatency}ms.`,
+      toolResults,
+    };
+  }
+
+  if (
+    msg.includes('status') ||
+    msg.includes('estado') ||
+    msg.includes('caid') ||
+    msg.includes('resumen') ||
+    msg.includes('cuantas')
+  ) {
+    const stats: any = await executeTool('get_system_status', {});
+    toolResults.push({ tool: 'get_system_status', args: {}, result: stats });
+
+    const offlineList =
+      stats.offlineServices && stats.offlineServices.length > 0
+        ? `(${stats.offlineServices.join(', ')})`
+        : '';
+    return {
+      reply: `Launchpad AI - Resumen de Salud del Sistema:
+• Total de programas monitoreados: ${stats.total ?? 0}
+• Activos (anillo verde): ${stats.online ?? 0}
+• Caídos (anillo rojo): ${stats.offline ?? 0} ${offlineList}
+• Latencia promedio: ${stats.avgLatency ?? 0}ms
+• Estabilidad global: ${stats.avgUptime ?? 100}%`,
+      toolResults,
+    };
+  }
+
+  if (
+    msg.includes('verificar') ||
+    msg.includes('revisa') ||
+    msg.includes('ping') ||
+    msg.includes('chequea')
+  ) {
+    await pingAllServices();
+    const stats = db.getStats();
+    return {
+      reply: `Launchpad AI: Se ha completado el escaneo de salud de todos los programas (${stats.total} comprobados). ${stats.online} activos y ${stats.offline} caídos.`,
+      toolResults: [{ tool: 'check_all', result: stats }],
+    };
+  }
+
+  return {
+    reply: `Launchpad AI listo (Ollama no conectado aún o en modo local). Puedes pedirme:
+1. "Agrega https://mi-sitio.com" para registrar y probar una nueva URL.
+2. "¿Cuál es el estado de mis programas?" para ver un resumen de servicios activos y caídos.
+3. "Verifica todos los servicios" para lanzar un ping en tiempo real a todas las páginas.
+
+Tip: Configura tu URL de Ollama (ej. http://localhost:11434 o tu servidor en Coolify) en Launchpad AI Hub.`,
+    toolResults: [],
+  };
+}
+
+export function getExternalToolSchema() {
+  return {
+    openapi: '3.0.0',
+    info: {
+      title: 'Launchpad Status & URL Manager API',
+      version: '2.0.0',
+      description: 'API externa para que agentes autónomos interactúen con Launchpad y SQLite.',
+    },
+    tools: ollamaTools,
+  };
+}

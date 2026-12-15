@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Key, Copy, Check, Plus } from 'lucide-react';
 import { ApiKeyItem } from '../types';
+import { apiFetch } from '../utils/api';
 
 interface ApiDocsModalProps {
   isOpen: boolean;
@@ -22,7 +23,7 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
 
   const fetchKeys = async () => {
     try {
-      const res = await fetch('/api/keys');
+      const res = await apiFetch('/api/keys');
       const data = await res.json();
       if (data.keys) setKeys(data.keys);
     } catch {
@@ -35,9 +36,8 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
     if (!newKeyName.trim()) return;
     setIsGenerating(true);
     try {
-      const res = await fetch('/api/keys', {
+      const res = await apiFetch('/api/keys', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: newKeyName.trim() }),
       });
       const data = await res.json();
@@ -59,7 +59,7 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
   if (!isOpen) return null;
 
   const currentHost = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-  const sampleKey = keys[0]?.key || 'hermes_sk_live_99f381ad792e4c81a';
+  const sampleKey = keys[0]?.key || 'launchpad_sk_tu_clave_aqui';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-200">

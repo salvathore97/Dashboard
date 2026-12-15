@@ -11,6 +11,7 @@ import {
   Activity,
   AlertCircle,
   CheckCircle,
+  Pencil,
 } from 'lucide-react';
 import { ServiceItem } from '../types';
 
@@ -25,10 +26,12 @@ export const ServiceCard: React.FC<ServiceCardProps> = ({
   service,
   onCheckSingle,
   onDelete,
+  onEdit,
 }) => {
   const [copied, setCopied] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const handleCopyUrl = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -53,13 +56,17 @@ export const ServiceCard: React.FC<ServiceCardProps> = ({
 
   const handleDelete = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (window.confirm(`¿Seguro que deseas eliminar "${service.name}" de SQLite?`)) {
-      setIsDeleting(true);
-      try {
-        await onDelete(service.id);
-      } finally {
-        setIsDeleting(false);
-      }
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      setTimeout(() => setConfirmDelete(false), 3000);
+      return;
+    }
+    setIsDeleting(true);
+    try {
+      await onDelete(service.id);
+    } finally {
+      setIsDeleting(false);
+      setConfirmDelete(false);
     }
   };
 
@@ -291,13 +298,30 @@ export const ServiceCard: React.FC<ServiceCardProps> = ({
             <RefreshCw className={`w-3.5 h-3.5 text-teal-600 ${isChecking ? 'animate-spin' : ''}`} />
           </button>
 
+          {onEdit && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onEdit(service);
+              }}
+              title="Editar programa o mover de carpeta"
+              className="p-2 rounded-lg bg-white hover:bg-slate-50 text-slate-600 hover:text-emerald-700 border border-slate-300 hover:border-emerald-300 transition-colors cursor-pointer shadow-xs"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          )}
+
           <button
             onClick={handleDelete}
             disabled={isDeleting}
-            title="Eliminar de SQLite"
-            className="p-2 rounded-lg bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-700 border border-slate-300 hover:border-rose-300 transition-colors cursor-pointer shadow-xs"
+            title={confirmDelete ? 'Haz clic de nuevo para confirmar' : 'Eliminar de SQLite'}
+            className={`p-2 rounded-lg border transition-colors cursor-pointer shadow-xs ${
+              confirmDelete
+                ? 'bg-rose-600 text-white border-rose-600 px-2.5 text-[11px] font-bold'
+                : 'bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-700 border-slate-300 hover:border-rose-300'
+            }`}
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            {confirmDelete ? 'Confirmar' : <Trash2 className="w-3.5 h-3.5" />}
           </button>
         </div>
       </div>

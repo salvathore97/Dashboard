@@ -1,11 +1,16 @@
-import React, { useState } from 'react';
-import { X, Plus, Globe, AlertCircle, Sparkles } from 'lucide-react';
-import { ServiceItem } from '../types';
+import React, { useState, useEffect } from 'react';
+import { X, Plus, Globe, AlertCircle, Sparkles, Save, Folder } from 'lucide-react';
+import { ServiceItem, FolderItem } from '../types';
+import { apiFetch } from '../utils/api';
 
 interface AddServiceModalProps {
   isOpen: boolean;
   onClose: () => void;
   onServiceAdded: (newService: ServiceItem) => void;
+  onServiceUpdated?: (updatedService: ServiceItem) => void;
+  editingService?: ServiceItem | null;
+  folders?: FolderItem[];
+  defaultFolderId?: string | null;
 }
 
 const CATEGORIES = [
@@ -30,14 +35,45 @@ export const AddServiceModal: React.FC<AddServiceModalProps> = ({
   isOpen,
   onClose,
   onServiceAdded,
+  onServiceUpdated,
+  editingService,
+  folders = [],
+  defaultFolderId = null,
 }) => {
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [category, setCategory] = useState('Dev Tools');
+  const [folderId, setFolderId] = useState<string>('');
   const [description, setDescription] = useState('');
   const [tagsInput, setTagsInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      if (editingService) {
+        setName(editingService.name);
+        setUrl(editingService.url);
+        setCategory(editingService.category || 'Dev Tools');
+        setFolderId(editingService.folder_id || '');
+        setDescription(editingService.description || '');
+        try {
+          const parsedTags = JSON.parse(editingService.tags || '[]');
+          setTagsInput(Array.isArray(parsedTags) ? parsedTags.join(', ') : '');
+        } catch {
+          setTagsInput('');
+        }
+      } else {
+        setName('');
+        setUrl('');
+        setCategory('Dev Tools');
+        setFolderId(defaultFolderId || '');
+        setDescription('');
+        setTagsInput('');
+      }
+      setError(null);
+    }
+  }, [isOpen, editingService, defaultFolderId]);
 
   if (!isOpen) return null;
 
@@ -62,13 +98,17 @@ export const AddServiceModal: React.FC<AddServiceModalProps> = ({
         .map((t) => t.trim())
         .filter(Boolean);
 
-      const res = await fetch('/api/services', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const isEdit = Boolean(editingService);
+      const endpoint = isEdit ? `/api/services/${editingService!.id}` : '/api/services';
+      const method = isEdit ? 'PUT' : 'POST';
+
+      const res = await apiFetch(endpoint, {
+        method,
         body: JSON.stringify({
           name: name.trim(),
           url: cleanUrl,
           category,
+          folder_id: folderId || null,
           description: description.trim(),
           tags,
         }),
@@ -77,12 +117,11 @@ export const AddServiceModal: React.FC<AddServiceModalProps> = ({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Error al guardar el servicio');
 
-      onServiceAdded(data.service);
-      // Reset form & close
-      setName('');
-      setUrl('');
-      setDescription('');
-      setTagsInput('');
+      if (isEdit && onServiceUpdated) {
+        onServiceUpdated(data.service);
+      } else {
+        onServiceAdded(data.service);
+      }
       onClose();
     } catch (err: any) {
       setError(err?.message || 'Error de conexión');
@@ -111,10 +150,12 @@ export const AddServiceModal: React.FC<AddServiceModalProps> = ({
             </div>
             <div>
               <h2 className="text-lg font-bold text-slate-950 tracking-tight">
-                Agregar Programa o URL
+                {editingService ? 'Editar Programa' : 'Agregar Programa o URL'}
               </h2>
               <p className="text-xs text-slate-500">
-                Se guardará en SQLite y se evaluará el anillo de salud en tiempo real.
+                {editingService
+                  ? 'Actualiza los datos o mueve este programa a otra carpeta.'
+                  : 'Se guardará en SQLite y se evaluará el anillo de salud en tiempo real.'}
               </p>
             </div>
           </div>
@@ -202,17 +243,36 @@ export const AddServiceModal: React.FC<AddServiceModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-mono font-semibold text-slate-700 mb-1">
-                Tags (separados por coma)
+              <label className="block text-xs font-mono font-semibold text-slate-700 mb-1 flex items-center gap-1">
+                <Folder className="w-3.5 h-3.5 text-emerald-600" />
+                Carpeta
               </label>
-              <input
-                type="text"
-                value={tagsInput}
-                onChange={(e) => setTagsInput(e.target.value)}
-                placeholder="api, backend, react"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 focus:bg-white transition-all"
-              />
+              <select
+                value={folderId}
+                onChange={(e) => setFolderId(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 focus:bg-white transition-all"
+              >
+                <option value="">Sin carpeta (Principal)</option>
+                {folders.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    📁 {f.name}
+                  </option>
+                ))}
+              </select>
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-mono font-semibold text-slate-700 mb-1">
+              Tags (separados por coma)
+            </label>
+            <input
+              type="text"
+              value={tagsInput}
+              onChange={(e) => setTagsInput(e.target.value)}
+              placeholder="api, backend, react"
+              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 focus:bg-white transition-all"
+            />
           </div>
 
           <div>
@@ -243,11 +303,11 @@ export const AddServiceModal: React.FC<AddServiceModalProps> = ({
               className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
             >
               {isSubmitting ? (
-                <span>Guardando & Haciendo Ping...</span>
+                <span>{editingService ? 'Guardando...' : 'Guardando & Haciendo Ping...'}</span>
               ) : (
                 <>
-                  <Plus className="w-4 h-4 stroke-[3]" />
-                  <span>Guardar en SQLite</span>
+                  {editingService ? <Save className="w-4 h-4" /> : <Plus className="w-4 h-4 stroke-[3]" />}
+                  <span>{editingService ? 'Guardar Cambios' : 'Guardar en SQLite'}</span>
                 </>
               )}
             </button>
