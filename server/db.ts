@@ -64,6 +64,14 @@ export interface FolderRecord {
   service_count?: number;
 }
 
+export interface CategoryRecord {
+  id: string;
+  name: string;
+  color: string;
+  created_at: string;
+  service_count?: number;
+}
+
 export interface CheckHistoryRecord {
   id: string;
   service_id: string;
@@ -172,7 +180,30 @@ class DashboardDatabase {
       );
     }
 
-    // 3. Demo services: ONLY seeded if SEED_DEMO_DATA === 'true'
+    // 3. Seed default master categories if empty
+    const catRes = this.db.exec("SELECT COUNT(*) as count FROM categories");
+    const catCount = (catRes[0]?.values[0]?.[0] as number) || 0;
+    if (catCount === 0) {
+      const defaultCats = [
+        { name: 'Producción', color: 'emerald' },
+        { name: 'Homelab', color: 'sky' },
+        { name: 'Dev Tools', color: 'slate' },
+        { name: 'AI / LLM', color: 'purple' },
+        { name: 'APIs & Backend', color: 'amber' },
+        { name: 'Bases de Datos', color: 'cyan' },
+        { name: 'Finanzas', color: 'emerald' },
+        { name: 'Cloud / Infra', color: 'sky' },
+        { name: 'General', color: 'slate' },
+      ];
+      defaultCats.forEach((c, idx) => {
+        this.db!.run(
+          `INSERT OR IGNORE INTO categories (id, name, color, created_at) VALUES (?, ?, ?, ?)`,
+          [`cat-default-${idx + 1}`, c.name, c.color, now]
+        );
+      });
+    }
+
+    // 4. Demo services: ONLY seeded if SEED_DEMO_DATA === 'true'
     // In production / Coolify, this is false by default so the tables remain completely clean and empty!
     const shouldSeedDemo = process.env.SEED_DEMO_DATA === 'true';
     if (shouldSeedDemo) {
@@ -712,6 +743,75 @@ class DashboardDatabase {
       [key, value, now]
     );
     this.persist();
+  }
+
+  // Master Categories CRUD
+  public getCategories(): CategoryRecord[] {
+    if (!this.db) return [];
+    const stmt = this.db.prepare(`
+      SELECT c.*, COUNT(s.id) as service_count
+      FROM categories c
+      LEFT JOIN services s ON s.category = c.name
+      GROUP BY c.id
+      ORDER BY c.name ASC
+    `);
+    const results: CategoryRecord[] = [];
+    while (stmt.step()) {
+      results.push(stmt.getAsObject() as unknown as CategoryRecord);
+    }
+    stmt.free();
+    return results;
+  }
+
+  public addCategory(name: string, color = 'slate'): CategoryRecord {
+    if (!this.db) throw new Error('Database not initialized');
+    const cleanName = name.trim();
+    const id = `cat-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const now = new Date().toISOString();
+    this.db.run(
+      `INSERT INTO categories (id, name, color, created_at) VALUES (?, ?, ?, ?)`,
+      [id, cleanName, color, now]
+    );
+    this.persist();
+    return { id, name: cleanName, color, created_at: now, service_count: 0 };
+  }
+
+  public updateCategory(id: string, name: string, color?: string): CategoryRecord | null {
+    if (!this.db) return null;
+    const stmt = this.db.prepare("SELECT * FROM categories WHERE id = ?");
+    stmt.bind([id]);
+    let existing: CategoryRecord | null = null;
+    if (stmt.step()) {
+      existing = stmt.getAsObject() as unknown as CategoryRecord;
+    }
+    stmt.free();
+    if (!existing) return null;
+
+    const cleanName = name.trim();
+    const nextColor = color || existing.color;
+    this.db.run("UPDATE categories SET name = ?, color = ? WHERE id = ?", [cleanName, nextColor, id]);
+    if (existing.name !== cleanName) {
+      this.db.run("UPDATE services SET category = ? WHERE category = ?", [cleanName, existing.name]);
+    }
+    this.persist();
+    return { ...existing, name: cleanName, color: nextColor };
+  }
+
+  public deleteCategory(id: string): boolean {
+    if (!this.db) return false;
+    const stmt = this.db.prepare("SELECT name FROM categories WHERE id = ?");
+    stmt.bind([id]);
+    let catName: string | null = null;
+    if (stmt.step()) {
+      catName = (stmt.getAsObject() as { name: string }).name;
+    }
+    stmt.free();
+    if (!catName) return false;
+
+    this.db.run("UPDATE services SET category = 'General' WHERE category = ?", [catName]);
+    this.db.run("DELETE FROM categories WHERE id = ?", [id]);
+    this.persist();
+    return true;
   }
 
   public validateApiKey(key: string): boolean {

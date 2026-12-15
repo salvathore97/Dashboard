@@ -1,23 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Settings,
   Database,
   Download,
-  Key,
-  Copy,
-  Check,
   Bell,
   Volume2,
   VolumeX,
-  FileCode,
-  Shield,
   Clock,
-  Users,
-  Server,
-  Terminal,
-  ExternalLink,
+  Tags,
+  Plus,
+  Pencil,
+  Trash2,
+  Check,
+  X,
 } from 'lucide-react';
-import { ApiKeyItem, UserItem } from '../../types';
+import { CategoryItem } from '../../types';
 import { apiFetch } from '../../utils/api';
 
 interface SettingsViewProps {
@@ -26,7 +23,19 @@ interface SettingsViewProps {
   pingIntervalSec: number;
   onChangePingInterval: (sec: number) => void;
   onRefreshData?: () => Promise<void>;
+  categories?: CategoryItem[];
+  onRefreshCategories?: () => Promise<void>;
 }
+
+const CATEGORY_COLORS = [
+  { id: 'emerald', label: 'Esmeralda' },
+  { id: 'sky', label: 'Azul' },
+  { id: 'purple', label: 'Morado' },
+  { id: 'amber', label: 'Ámbar' },
+  { id: 'cyan', label: 'Cian' },
+  { id: 'rose', label: 'Rosa' },
+  { id: 'slate', label: 'Gris' },
+];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   soundEnabled,
@@ -34,101 +43,72 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   pingIntervalSec,
   onChangePingInterval,
   onRefreshData,
+  categories = [],
+  onRefreshCategories,
 }) => {
-  const [keys, setKeys] = useState<ApiKeyItem[]>([]);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [copiedEnv, setCopiedEnv] = useState(false);
-  const [newKeyName, setNewKeyName] = useState('');
-  const [users, setUsers] = useState<UserItem[]>([]);
-  const [newUsername, setNewUsername] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [userRole, setUserRole] = useState<'admin' | 'user'>('user');
-  const [userMessage, setUserMessage] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [isWiping, setIsWiping] = useState(false);
   const [isSeeding, setIsSeeding] = useState(false);
+  const [confirmWipe, setConfirmWipe] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchKeys();
-    fetchUsers();
-  }, []);
+  // Master Categories state
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatColor, setNewCatColor] = useState('emerald');
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [editingCatName, setEditingCatName] = useState('');
+  const [editingCatColor, setEditingCatColor] = useState('slate');
+  const [catMessage, setCatMessage] = useState<string | null>(null);
 
-  const fetchUsers = async () => {
-    try {
-      const res = await apiFetch('/api/users').catch(() => null);
-      if (res && res.ok) {
-        const data = await res.json().catch(() => null);
-        if (data && data.users) setUsers(data.users);
-      }
-    } catch {
-      // fallback
-    }
-  };
-
-  const handleCreateUser = async (e: React.FormEvent) => {
+  const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newUsername.trim() || !newPassword.trim()) return;
+    if (!newCatName.trim()) return;
+    setCatMessage(null);
     try {
-      const res = await apiFetch('/api/users', {
+      const res = await apiFetch('/api/categories', {
         method: 'POST',
-        body: JSON.stringify({
-          username: newUsername.trim(),
-          password: newPassword.trim(),
-          role: userRole,
-        }),
+        body: JSON.stringify({ name: newCatName.trim(), color: newCatColor }),
       });
       const data = await res.json();
-      if (res.ok && data.user) {
-        setUsers((prev) => [...prev.filter((u) => u.username !== data.user.username), data.user]);
-        setNewUsername('');
-        setNewPassword('');
-        setUserMessage(`Usuario ${data.user.username} guardado exitosamente en SQLite.`);
-        setTimeout(() => setUserMessage(null), 4000);
-      } else {
-        setUserMessage(data.error || 'Error al crear usuario');
-      }
+      if (!res.ok) throw new Error(data.error || 'Error al crear categoría');
+      setNewCatName('');
+      setCatMessage(`Categoría "${data.category.name}" agregada.`);
+      if (onRefreshCategories) await onRefreshCategories();
     } catch (err: any) {
-      setUserMessage(err?.message || 'Error de conexión');
+      setCatMessage(err?.message || 'Error al crear categoría');
     }
   };
 
-  const fetchKeys = async () => {
+  const handleSaveCategoryEdit = async (id: string) => {
+    if (!editingCatName.trim()) return;
+    setCatMessage(null);
     try {
-      const res = await apiFetch('/api/keys').catch(() => null);
-      if (res && res.ok) {
-        const data = await res.json().catch(() => null);
-        if (data && data.keys) setKeys(data.keys);
-      }
-    } catch {
-      // fallback
+      const res = await apiFetch(`/api/categories/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ name: editingCatName.trim(), color: editingCatColor }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Error al actualizar categoría');
+      setEditingCatId(null);
+      setCatMessage(`Categoría actualizada a "${data.category.name}".`);
+      if (onRefreshCategories) await onRefreshCategories();
+      if (onRefreshData) await onRefreshData();
+    } catch (err: any) {
+      setCatMessage(err?.message || 'Error al actualizar categoría');
     }
   };
 
-  const handleCreateKey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newKeyName.trim()) return;
+  const handleDeleteCategory = async (id: string) => {
+    setCatMessage(null);
     try {
-      const res = await apiFetch('/api/keys', {
-        method: 'POST',
-        body: JSON.stringify({ name: newKeyName.trim() }),
-      }).catch(() => null);
-      if (res && res.ok) {
-        const data = await res.json().catch(() => null);
-        if (data && data.key) {
-          setKeys((prev) => [data.key, ...prev]);
-          setNewKeyName('');
-        }
-      }
-    } catch {
-      // fallback
+      const res = await apiFetch(`/api/categories/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Error al eliminar categoría');
+      setCatMessage('Categoría eliminada (los programas pasaron a General).');
+      if (onRefreshCategories) await onRefreshCategories();
+      if (onRefreshData) await onRefreshData();
+    } catch (err: any) {
+      setCatMessage(err?.message || 'Error al eliminar categoría');
     }
-  };
-
-  const copyToClipboard = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(id);
-    setTimeout(() => setCopiedKey(null), 2000);
   };
 
   const handleExportJson = async () => {
@@ -148,11 +128,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const handleDownloadSqlite = async () => {
+    const res = await apiFetch('/api/database/download');
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'launchpad-dashboard-backup.sqlite';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const handleWipeServices = async () => {
-    if (!window.confirm('¿Seguro que deseas vaciar todas las tablas de servicios e historial en SQLite? La base de datos quedará completamente limpia y vacía.')) {
+    if (!confirmWipe) {
+      setConfirmWipe(true);
+      setTimeout(() => setConfirmWipe(false), 3500);
       return;
     }
     setIsWiping(true);
+    setConfirmWipe(false);
     setStatusNotice(null);
     try {
       const res = await apiFetch('/api/database/wipe-services', { method: 'POST' }).catch(() => null);
@@ -181,15 +176,204 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="space-y-6 max-w-4xl">
-      {/* Header */}
       <div>
         <h2 className="text-xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
           <Settings className="w-5 h-5 text-slate-700" />
-          <span>Ajustes & Gestión de Base de Datos SQLite</span>
+          <span>Ajustes, Categorías & SQLite</span>
         </h2>
         <p className="text-xs text-slate-500 mt-1">
-          Configura intervalos de monitoreo, descargas de copia de seguridad de SQLite y autenticación API.
+          Administra la tabla maestra de categorías, intervalos de monitoreo y copias de seguridad de SQLite.
         </p>
+      </div>
+
+      {/* Master Categories Table */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-xl bg-purple-50 text-purple-700 border border-purple-200">
+              <Tags className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Tabla Maestra de Categorías</h3>
+              <p className="text-xs text-slate-500">
+                Crea, renombra o elimina las categorías disponibles al registrar programas.
+              </p>
+            </div>
+          </div>
+          <span className="text-[11px] font-mono bg-slate-100 text-slate-700 px-2.5 py-1 rounded-full font-bold">
+            {categories.length} categorías
+          </span>
+        </div>
+
+        <form onSubmit={handleCreateCategory} className="flex flex-col sm:flex-row gap-2 mb-4">
+          <input
+            type="text"
+            value={newCatName}
+            onChange={(e) => setNewCatName(e.target.value)}
+            placeholder="Nueva categoría (ej. Streaming, ERP, Clientes)..."
+            className="flex-1 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
+          />
+          <select
+            value={newCatColor}
+            onChange={(e) => setNewCatColor(e.target.value)}
+            className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-700"
+          >
+            {CATEGORY_COLORS.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="submit"
+            className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Agregar Categoría</span>
+          </button>
+        </form>
+
+        {catMessage && (
+          <div className="mb-3 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium">
+            {catMessage}
+          </div>
+        )}
+
+        <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+          {categories.map((cat) => (
+            <div key={cat.id} className="flex items-center justify-between px-3.5 py-2.5 bg-white hover:bg-slate-50 text-xs">
+              {editingCatId === cat.id ? (
+                <div className="flex items-center gap-2 flex-1 mr-2">
+                  <input
+                    type="text"
+                    value={editingCatName}
+                    onChange={(e) => setEditingCatName(e.target.value)}
+                    className="flex-1 px-2.5 py-1 bg-white border border-emerald-400 rounded-lg text-xs"
+                  />
+                  <select
+                    value={editingCatColor}
+                    onChange={(e) => setEditingCatColor(e.target.value)}
+                    className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs"
+                  >
+                    {CATEGORY_COLORS.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={() => handleSaveCategoryEdit(cat.id)}
+                    className="p-1.5 rounded-lg bg-emerald-600 text-white cursor-pointer"
+                    title="Guardar"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => setEditingCatId(null)}
+                    className="p-1.5 rounded-lg bg-slate-200 text-slate-700 cursor-pointer"
+                    title="Cancelar"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-bold text-slate-800">{cat.name}</span>
+                    <span className="text-[10px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+                      {cat.service_count ?? 0} prog.
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => {
+                        setEditingCatId(cat.id);
+                        setEditingCatName(cat.name);
+                        setEditingCatColor(cat.color || 'slate');
+                      }}
+                      className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-500 hover:text-slate-800 cursor-pointer"
+                      title="Editar categoría"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => handleDeleteCategory(cat.id)}
+                      className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 cursor-pointer"
+                      title="Eliminar categoría"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Monitoring & Sound Alerts */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="flex items-center gap-3 pb-3 border-b border-slate-100 mb-4">
+          <div className="p-2 rounded-xl bg-amber-50 text-amber-700 border border-amber-200">
+            <Bell className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Monitoreo & Alertas de Caída</h3>
+            <p className="text-xs text-slate-500">
+              Controla el intervalo de pings automáticos y alertas sonoras cuando un anillo cambia a rojo.
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="flex items-center gap-3">
+              {soundEnabled ? (
+                <Volume2 className="w-5 h-5 text-emerald-600" />
+              ) : (
+                <VolumeX className="w-5 h-5 text-slate-400" />
+              )}
+              <div>
+                <p className="text-xs font-bold text-slate-900">Alerta sonora si un programa cae</p>
+                <p className="text-[11px] text-slate-500">
+                  Reproduce un sonido de aviso en el navegador cuando se detecta una caída.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={onToggleSound}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                soundEnabled
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-200 text-slate-700'
+              }`}
+            >
+              {soundEnabled ? 'Activado' : 'Silenciado'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="flex items-center gap-3">
+              <Clock className="w-5 h-5 text-teal-600" />
+              <div>
+                <p className="text-xs font-bold text-slate-900">Frecuencia de refresco de interfaz</p>
+                <p className="text-[11px] text-slate-500">
+                  Cada cuántos segundos consulta el panel al servidor SQLite.
+                </p>
+              </div>
+            </div>
+            <select
+              value={pingIntervalSec}
+              onChange={(e) => onChangePingInterval(Number(e.target.value))}
+              className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold text-slate-800"
+            >
+              <option value={15}>Cada 15s</option>
+              <option value={30}>Cada 30s</option>
+              <option value={60}>Cada 60s</option>
+              <option value={120}>Cada 2m</option>
+            </select>
+          </div>
+        </div>
       </div>
 
       {/* Database Backup Card */}
@@ -199,348 +383,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <Database className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-slate-900">
-              Copia de Seguridad & Exportación SQLite
-            </h3>
+            <h3 className="text-sm font-bold text-slate-900">Base de Datos SQLite</h3>
             <p className="text-xs text-slate-500">
-              Tus URLs y registros están almacenados localmente en <code className="text-slate-800 font-semibold">data/dashboard.sqlite</code>.
+              Exporta copias de seguridad o reinicia los registros de servicios.
             </p>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-between">
-            <div>
-              <span className="text-xs font-bold text-slate-900 block mb-1">
-                Descargar Base de Datos .sqlite
-              </span>
-              <p className="text-xs text-slate-500 mb-4 leading-relaxed">
-                Descarga el archivo binario SQLite 3 nativo para abrirlo en DB Browser for SQLite, DBeaver o restaurarlo.
-              </p>
-            </div>
-            <a
-              href="/api/database/download"
-              download="dashboard.sqlite"
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors shadow-xs"
-            >
-              <Download className="w-4 h-4" />
-              <span>Descargar .sqlite</span>
-            </a>
-          </div>
+        <div className="flex flex-wrap gap-3">
+          <button
+            onClick={handleExportJson}
+            disabled={isExporting}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-xs cursor-pointer disabled:opacity-50"
+          >
+            <Download className="w-4 h-4" />
+            <span>{isExporting ? 'Exportando...' : 'Exportar JSON'}</span>
+          </button>
 
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-between">
-            <div>
-              <span className="text-xs font-bold text-slate-900 block mb-1">
-                Exportar Respaldo en Formato JSON
-              </span>
-              <p className="text-xs text-slate-500 mb-4 leading-relaxed">
-                Exporta todas tus URLs, categorías, notas de estabilidad y métricas en un archivo JSON estructurado.
-              </p>
-            </div>
-            <button
-              onClick={handleExportJson}
-              disabled={isExporting}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition-colors shadow-xs cursor-pointer"
-            >
-              <FileCode className="w-4 h-4" />
-              <span>{isExporting ? 'Exportando...' : 'Exportar JSON'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
+          <button
+            onClick={handleDownloadSqlite}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs border border-slate-300 cursor-pointer"
+          >
+            <Database className="w-4 h-4 text-teal-600" />
+            <span>Descargar Backup .sqlite</span>
+          </button>
 
-      {/* Table State & Migrations Card */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Database className="w-4 h-4 text-emerald-600" />
-              <span>Migraciones & Estado de Tablas SQLite</span>
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Esquema de base de datos migrado automáticamente (versión 1). Puedes vaciar las tablas para iniciar limpio.
-            </p>
-          </div>
-          <span className="px-2.5 py-1 rounded-full text-[11px] font-mono bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold shrink-0 self-start sm:self-auto">
-            Schema v1 · Migrado
-          </span>
+          <button
+            onClick={handleWipeServices}
+            disabled={isWiping}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs border cursor-pointer transition-colors ${
+              confirmWipe
+                ? 'bg-rose-600 text-white border-rose-600'
+                : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
+            }`}
+          >
+            <span>{isWiping ? 'Vaciando...' : confirmWipe ? 'Haz clic de nuevo para confirmar' : 'Vaciar Programas'}</span>
+          </button>
+
+          <button
+            onClick={handleSeedDemo}
+            disabled={isSeeding}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-600 font-semibold text-xs border border-slate-200 cursor-pointer"
+          >
+            <span>{isSeeding ? 'Cargando...' : 'Cargar Demo'}</span>
+          </button>
         </div>
 
         {statusNotice && (
-          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between">
-            <span>{statusNotice}</span>
-            <button onClick={() => setStatusNotice(null)} className="text-emerald-700 hover:text-emerald-950 font-bold">×</button>
+          <div className="mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium">
+            {statusNotice}
           </div>
         )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-between">
-            <div>
-              <span className="text-xs font-bold text-slate-900 block mb-1">
-                Vaciar Tablas (SQLite Limpia y Vacía)
-              </span>
-              <p className="text-xs text-slate-500 mb-3 leading-relaxed">
-                Elimina todos los programas e historial para que la base de datos quede 100% vacía para tus URLs personales.
-              </p>
-            </div>
-            <button
-              onClick={handleWipeServices}
-              disabled={isWiping}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs transition-colors cursor-pointer shadow-2xs"
-            >
-              <span>{isWiping ? 'Limpiando...' : 'Vaciar Todas las Tablas'}</span>
-            </button>
-          </div>
-
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-between">
-            <div>
-              <span className="text-xs font-bold text-slate-900 block mb-1">
-                Cargar Datos de Ejemplo (Demo)
-              </span>
-              <p className="text-xs text-slate-500 mb-3 leading-relaxed">
-                Agrega programas de muestra (GitHub, Google, Cloudflare, etc.) con datos de latencia para probar el dashboard.
-              </p>
-            </div>
-            <button
-              onClick={handleSeedDemo}
-              disabled={isSeeding}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 font-bold text-xs transition-colors cursor-pointer shadow-2xs"
-            >
-              <Database className="w-4 h-4 text-emerald-600" />
-              <span>{isSeeding ? 'Cargando...' : 'Cargar URLs de Prueba'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Monitoring & Alerts Preferences */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-        <h3 className="text-sm font-bold text-slate-900 pb-3 border-b border-slate-100 flex items-center gap-2">
-          <Clock className="w-4 h-4 text-teal-600" />
-          <span>Frecuencia & Preferencias de Alerta</span>
-        </h3>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5 font-mono">
-              Intervalo de Chequeo Automático
-            </label>
-            <select
-              value={pingIntervalSec}
-              onChange={(e) => onChangePingInterval(Number(e.target.value))}
-              className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:border-emerald-500"
-            >
-              <option value={15}>Cada 15 segundos (Alta frecuencia)</option>
-              <option value={30}>Cada 30 segundos (Recomendado)</option>
-              <option value={60}>Cada 1 minuto</option>
-              <option value={300}>Cada 5 minutos</option>
-            </select>
-            <span className="text-[11px] text-slate-400 mt-1 block">
-              Frecuencia con la que el servidor comprueba el estado de las URLs en segundo plano.
-            </span>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5 font-mono">
-              Notificación Sonora de Caída
-            </label>
-            <button
-              type="button"
-              onClick={onToggleSound}
-              className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer border ${
-                soundEnabled
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                  : 'bg-slate-50 border-slate-300 text-slate-600'
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                {soundEnabled ? (
-                  <Volume2 className="w-4 h-4 text-emerald-600" />
-                ) : (
-                  <VolumeX className="w-4 h-4 text-slate-400" />
-                )}
-                <span>Alerta sonora en el navegador</span>
-              </div>
-              <span className="text-[11px] font-mono uppercase">
-                {soundEnabled ? 'Activado' : 'Silenciado'}
-              </span>
-            </button>
-            <span className="text-[11px] text-slate-400 mt-1 block">
-              Emite un aviso sonoro discreto cuando un servicio pase a anillo rojo (offline).
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* API Keys Box */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-        <h3 className="text-sm font-bold text-slate-900 pb-3 border-b border-slate-100 mb-4 flex items-center gap-2">
-          <Key className="w-4 h-4 text-amber-500" />
-          <span>Claves API de Launchpad</span>
-        </h3>
-
-        <div className="space-y-2 mb-4">
-          {keys.map((k) => (
-            <div
-              key={k.id}
-              className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
-            >
-              <div className="truncate flex-1">
-                <span className="text-slate-800 font-bold">{k.name}: </span>
-                <span className="text-amber-700 font-medium">{k.key}</span>
-              </div>
-              <button
-                onClick={() => copyToClipboard(k.key, k.id)}
-                className="p-1.5 rounded hover:bg-slate-200 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
-                title="Copiar clave"
-              >
-                {copiedKey === k.id ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-              </button>
-            </div>
-          ))}
-        </div>
-
-        <form onSubmit={handleCreateKey} className="flex gap-2">
-          <input
-            type="text"
-            value={newKeyName}
-            onChange={(e) => setNewKeyName(e.target.value)}
-            placeholder="Nombre para nueva clave API (ej. Script en VPS)"
-            className="flex-1 px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500"
-          />
-          <button
-            type="submit"
-            disabled={!newKeyName.trim()}
-            className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-40"
-          >
-            + Crear Clave
-          </button>
-        </form>
-      </div>
-
-      {/* Users Management in SQLite */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-emerald-600" />
-            <h3 className="text-sm font-bold text-slate-900">Usuarios & Credenciales en SQLite</h3>
-          </div>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-slate-100 text-slate-700 font-bold border border-slate-200">
-            {users.length} {users.length === 1 ? 'Usuario' : 'Usuarios'}
-          </span>
-        </div>
-
-        {userMessage && (
-          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
-            {userMessage}
-          </div>
-        )}
-
-        <div className="space-y-2">
-          {users.map((u) => (
-            <div
-              key={u.id}
-              className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
-            >
-              <div className="flex items-center gap-2">
-                <Shield className="w-3.5 h-3.5 text-slate-500" />
-                <span className="font-bold text-slate-900">{u.username}</span>
-                <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-semibold">
-                  {u.role}
-                </span>
-              </div>
-              <span className="text-[11px] text-slate-400">
-                Creado: {new Date(u.created_at).toLocaleDateString()}
-              </span>
-            </div>
-          ))}
-        </div>
-
-        <form onSubmit={handleCreateUser} className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row gap-2">
-          <input
-            type="text"
-            value={newUsername}
-            onChange={(e) => setNewUsername(e.target.value)}
-            placeholder="Nuevo Usuario"
-            className="flex-1 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-emerald-500 font-mono"
-          />
-          <input
-            type="password"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="Contraseña"
-            className="flex-1 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-emerald-500 font-mono"
-          />
-          <select
-            value={userRole}
-            onChange={(e) => setUserRole(e.target.value as any)}
-            className="px-2.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-700 font-semibold focus:outline-none"
-          >
-            <option value="user">Rol: user</option>
-            <option value="admin">Rol: admin</option>
-          </select>
-          <button
-            type="submit"
-            disabled={!newUsername.trim() || !newPassword.trim()}
-            className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-40"
-          >
-            + Guardar en SQLite
-          </button>
-        </form>
-      </div>
-
-      {/* Coolify / Docker Deployment Reference Card */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-2">
-            <Server className="w-4 h-4 text-teal-600" />
-            <h3 className="text-sm font-bold text-slate-900">Variables de Entorno para Coolify / Docker</h3>
-          </div>
-          <button
-            onClick={() => {
-              const envText = `ADMIN_USERNAME=admin\nADMIN_PASSWORD=admin123\nALLOW_DEMO=false\nSEED_DEMO_DATA=false\nDATA_DIR=/app/data\nDATABASE_PATH=/app/data/dashboard.sqlite\nPORT=3000\nGEMINI_API_KEY=\n`;
-              navigator.clipboard.writeText(envText);
-              setCopiedEnv(true);
-              setTimeout(() => setCopiedEnv(false), 2000);
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold border border-teal-200 transition-colors cursor-pointer"
-          >
-            {copiedEnv ? <Check className="w-3.5 h-3.5 text-teal-700" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copiedEnv ? '¡Copiado!' : 'Copiar Variables'}</span>
-          </button>
-        </div>
-
-        <p className="text-xs text-slate-600 leading-relaxed">
-          Para desplegar en <strong>Coolify</strong> desde GitHub con persistencia total en SQLite:
-        </p>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 font-mono space-y-1">
-            <span className="text-[10px] text-slate-400 uppercase font-bold block">1. Volumen Persistente</span>
-            <div className="text-slate-800 font-semibold">Destination: <span className="text-emerald-700">/app/data</span></div>
-            <div className="text-[11px] text-slate-500 font-sans">Asegura que tu base de datos SQLite no se borre en actualizaciones.</div>
-          </div>
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 font-mono space-y-1">
-            <span className="text-[10px] text-slate-400 uppercase font-bold block">2. Puerto Interno</span>
-            <div className="text-slate-800 font-semibold">Port: <span className="text-emerald-700">3000</span></div>
-            <div className="text-[11px] text-slate-500 font-sans">Coolify enruta el dominio o subdominio con SSL automático a este puerto.</div>
-          </div>
-        </div>
-
-        <div className="p-3.5 rounded-xl bg-slate-900 text-slate-100 text-xs font-mono overflow-x-auto space-y-1">
-          <div className="text-slate-400 text-[11px] mb-2 font-sans font-semibold">Variables recomendadas en Coolify:</div>
-          <div><span className="text-cyan-400">ADMIN_USERNAME</span>=<span className="text-amber-300">"admin"</span></div>
-          <div><span className="text-cyan-400">ADMIN_PASSWORD</span>=<span className="text-amber-300">"admin123"</span> <span className="text-slate-500"># Cámbiala por tu clave privada</span></div>
-          <div><span className="text-cyan-400">ALLOW_DEMO</span>=<span className="text-amber-300">"false"</span> <span className="text-slate-500"># Desactiva el modo demo en producción</span></div>
-          <div><span className="text-cyan-400">SEED_DEMO_DATA</span>=<span className="text-amber-300">"false"</span> <span className="text-slate-500"># Tablas SQLite 100% vacías</span></div>
-          <div><span className="text-cyan-400">DATA_DIR</span>=<span className="text-amber-300">"/app/data"</span></div>
-          <div><span className="text-cyan-400">DATABASE_PATH</span>=<span className="text-amber-300">"/app/data/dashboard.sqlite"</span></div>
-          <div><span className="text-cyan-400">PORT</span>=<span className="text-amber-300">"3000"</span></div>
-        </div>
       </div>
     </div>
   );

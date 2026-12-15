@@ -122,6 +122,20 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 3,
+    name: '003_create_categories_master',
+    up: (db: SqlDatabase) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS categories (
+          id TEXT PRIMARY KEY,
+          name TEXT UNIQUE NOT NULL,
+          color TEXT NOT NULL DEFAULT 'slate',
+          created_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 /**

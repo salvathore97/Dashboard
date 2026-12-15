@@ -23,7 +23,7 @@ import {
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
-import { ServiceItem, FolderItem, SystemStats, UserSession, SidebarTab } from './types';
+import { ServiceItem, FolderItem, CategoryItem, SystemStats, UserSession, SidebarTab } from './types';
 import { apiFetch, getStoredSession, setStoredSession, clearStoredSession } from './utils/api';
 import { Sidebar } from './components/Sidebar';
 import { CommandPalette } from './components/CommandPalette';
@@ -38,7 +38,6 @@ import { SettingsView } from './components/views/SettingsView';
 import { AddServiceModal } from './components/AddServiceModal';
 import { FolderModal } from './components/FolderModal';
 import { HermesAgentDrawer } from './components/HermesAgentDrawer';
-import { ApiDocsModal } from './components/ApiDocsModal';
 import { LoginScreen } from './components/LoginScreen';
 
 const DEFAULT_STATS: SystemStats = {
@@ -57,6 +56,7 @@ export default function App() {
   const [currentTab, setCurrentTab] = useState<SidebarTab>('launchpad');
   const [services, setServices] = useState<ServiceItem[]>([]);
   const [folders, setFolders] = useState<FolderItem[]>([]);
+  const [categoriesMaster, setCategoriesMaster] = useState<CategoryItem[]>([]);
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [stats, setStats] = useState<SystemStats>(DEFAULT_STATS);
   const [loading, setLoading] = useState(true);
@@ -75,7 +75,6 @@ export default function App() {
   const [isFolderModalOpen, setIsFolderModalOpen] = useState(false);
   const [editingFolder, setEditingFolder] = useState<FolderItem | null>(null);
   const [isHermesOpen, setIsHermesOpen] = useState(false);
-  const [isApiModalOpen, setIsApiModalOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isCheckingAll, setIsCheckingAll] = useState(false);
@@ -115,13 +114,14 @@ export default function App() {
     }
   }, [soundEnabled]);
 
-  // Load services, folders & stats with auth
+  // Load services, folders, categories & stats with auth
   const fetchServicesAndStats = useCallback(async () => {
     try {
-      const [resServices, resStats, resFolders] = await Promise.all([
+      const [resServices, resStats, resFolders, resCategories] = await Promise.all([
         apiFetch('/api/services').catch(() => null),
         apiFetch('/api/stats').catch(() => null),
         apiFetch('/api/folders').catch(() => null),
+        apiFetch('/api/categories').catch(() => null),
       ]);
 
       if (resServices && resServices.ok) {
@@ -134,6 +134,12 @@ export default function App() {
         const dataFolders = await resFolders.json().catch(() => null);
         if (dataFolders && Array.isArray(dataFolders.folders)) {
           setFolders(dataFolders.folders);
+        }
+      }
+      if (resCategories && resCategories.ok) {
+        const dataCats = await resCategories.json().catch(() => null);
+        if (dataCats && Array.isArray(dataCats.categories)) {
+          setCategoriesMaster(dataCats.categories);
         }
       }
       if (resStats && resStats.ok) {
@@ -810,6 +816,8 @@ export default function App() {
               pingIntervalSec={pingIntervalSec}
               onChangePingInterval={setPingIntervalSec}
               onRefreshData={fetchServicesAndStats}
+              categories={categoriesMaster}
+              onRefreshCategories={fetchServicesAndStats}
             />
           )}
         </main>
@@ -832,6 +840,7 @@ export default function App() {
         onServiceUpdated={handleServiceUpdated}
         editingService={editingService}
         folders={folders}
+        categories={categoriesMaster}
         defaultFolderId={selectedFolderId && selectedFolderId !== '__none__' ? selectedFolderId : null}
       />
 
@@ -849,11 +858,6 @@ export default function App() {
         isOpen={isHermesOpen}
         onClose={() => setIsHermesOpen(false)}
         onRefreshServices={fetchServicesAndStats}
-      />
-
-      <ApiDocsModal
-        isOpen={isApiModalOpen}
-        onClose={() => setIsApiModalOpen(false)}
       />
 
       {/* Toast Notification */}

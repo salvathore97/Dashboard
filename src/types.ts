@@ -39,6 +39,14 @@ export interface FolderItem {
   service_count?: number;
 }
 
+export interface CategoryItem {
+  id: string;
+  name: string;
+  color: string;
+  created_at: string;
+  service_count?: number;
+}
+
 export interface SystemStats {
   total: number;
   online: number;

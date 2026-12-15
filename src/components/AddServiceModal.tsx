@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X, Plus, Globe, AlertCircle, Sparkles, Save, Folder } from 'lucide-react';
-import { ServiceItem, FolderItem } from '../types';
+import { ServiceItem, FolderItem, CategoryItem } from '../types';
 import { apiFetch } from '../utils/api';
 
 interface AddServiceModalProps {
@@ -10,19 +10,11 @@ interface AddServiceModalProps {
   onServiceUpdated?: (updatedService: ServiceItem) => void;
   editingService?: ServiceItem | null;
   folders?: FolderItem[];
+  categories?: CategoryItem[];
   defaultFolderId?: string | null;
 }
 
-const CATEGORIES = [
-  'Dev Tools',
-  'Producción',
-  'AI / LLM',
-  'APIs & Backend',
-  'Bases de Datos',
-  'Finanzas',
-  'Cloud / Infra',
-  'General',
-];
+const FALLBACK_CATEGORIES = ['General', 'Producción', 'Homelab', 'Dev Tools', 'AI / LLM'];
 
 const QUICK_PRESETS = [
   { name: 'Supabase Dashboard', url: 'https://supabase.com', category: 'Bases de Datos' },
@@ -38,8 +30,11 @@ export const AddServiceModal: React.FC<AddServiceModalProps> = ({
   onServiceUpdated,
   editingService,
   folders = [],
+  categories = [],
   defaultFolderId = null,
 }) => {
+  const categoryOptions =
+    categories.length > 0 ? categories.map((c) => c.name) : FALLBACK_CATEGORIES;
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [category, setCategory] = useState('Dev Tools');
@@ -234,7 +229,7 @@ export const AddServiceModal: React.FC<AddServiceModalProps> = ({
                 onChange={(e) => setCategory(e.target.value)}
                 className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 focus:bg-white transition-all"
               >
-                {CATEGORIES.map((cat) => (
+                {categoryOptions.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>

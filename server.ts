@@ -258,6 +258,63 @@ app.post('/api/users', requireAuth, requireAdmin, (req: Request, res: Response) 
   });
 });
 
+// ==================== CATEGORIES MASTER ROUTES ====================
+app.get('/api/categories', requireAuth, (_req: Request, res: Response) => {
+  try {
+    const categories = db.getCategories();
+    res.json({ success: true, categories });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al obtener categorías' });
+  }
+});
+
+app.post('/api/categories', requireAuth, (req: Request, res: Response) => {
+  try {
+    const { name, color } = req.body;
+    if (!name || !String(name).trim()) {
+      res.status(400).json({ error: 'El nombre de la categoría es obligatorio' });
+      return;
+    }
+    const category = db.addCategory(String(name).trim(), color || 'slate');
+    res.status(201).json({ success: true, category });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Error al crear categoría (puede que ya exista)' });
+  }
+});
+
+app.put('/api/categories/:id', requireAuth, (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { name, color } = req.body;
+    if (!name || !String(name).trim()) {
+      res.status(400).json({ error: 'El nombre de la categoría es obligatorio' });
+      return;
+    }
+    const updated = db.updateCategory(id, String(name).trim(), color);
+    if (!updated) {
+      res.status(404).json({ error: 'Categoría no encontrada' });
+      return;
+    }
+    res.json({ success: true, category: updated });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Error al actualizar categoría' });
+  }
+});
+
+app.delete('/api/categories/:id', requireAuth, (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const ok = db.deleteCategory(id);
+    if (!ok) {
+      res.status(404).json({ error: 'Categoría no encontrada' });
+      return;
+    }
+    res.json({ success: true, message: 'Categoría eliminada' });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message });
+  }
+});
+
 // ==================== FOLDERS ROUTES ====================
 app.get('/api/folders', requireAuth, (_req: Request, res: Response) => {
   try {
@@ -577,34 +634,16 @@ app.post('/api/database/seed-demo', requireAuth, requireAdmin, (_req: Request, r
 });
 
 // ==================== LAUNCHPAD AI (OLLAMA) ROUTES ====================
-app.get('/api/ai/config', requireAuth, (_req: Request, res: Response) => {
-  res.json({ success: true, ...getOllamaConfig() });
-});
-
-app.put('/api/ai/config', requireAuth, requireAdmin, (req: Request, res: Response) => {
-  const { baseUrl, model } = req.body;
-  if (baseUrl !== undefined) {
-    db.setSetting('ollama_url', String(baseUrl).trim().replace(/\/+$/, ''));
-  }
-  if (model !== undefined) {
-    db.setSetting('ollama_model', String(model).trim());
-  }
-  res.json({ success: true, ...getOllamaConfig() });
-});
-
-app.get('/api/ai/models', requireAuth, async (_req: Request, res: Response) => {
-  const { baseUrl } = getOllamaConfig();
+app.get('/api/ai/status', requireAuth, async (_req: Request, res: Response) => {
+  const { baseUrl, model } = getOllamaConfig();
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    const timeoutId = setTimeout(() => controller.abort(), 3000);
     const r = await fetch(`${baseUrl}/api/tags`, { signal: controller.signal });
     clearTimeout(timeoutId);
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const data: any = await r.json();
-    const models = Array.isArray(data?.models) ? data.models.map((m: any) => m.name) : [];
-    res.json({ success: true, connected: true, models });
-  } catch (err: any) {
-    res.json({ success: true, connected: false, models: [], error: err?.message || 'No conectado' });
+    res.json({ success: true, connected: r.ok, model });
+  } catch {
+    res.json({ success: true, connected: false, model });
   }
 });
 
