@@ -321,17 +321,20 @@ export default function App() {
     return Array.from(set);
   }, [services]);
 
+  // Scoped services: inside a folder shows folder items; at root shows only unfoldered items unless searching
+  const scopedServices = useMemo(() => {
+    if (selectedFolderId !== null) {
+      return services.filter((s) => s.folder_id === selectedFolderId);
+    }
+    if (searchQuery.trim()) {
+      return services;
+    }
+    return services.filter((s) => !s.folder_id);
+  }, [services, selectedFolderId, searchQuery]);
+
   // Filtered services
   const filteredServices = useMemo(() => {
-    return services.filter((s) => {
-      if (selectedFolderId !== null) {
-        if (selectedFolderId === '__none__') {
-          if (s.folder_id) return false;
-        } else if (s.folder_id !== selectedFolderId) {
-          return false;
-        }
-      }
-
+    return scopedServices.filter((s) => {
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
         const matchesName = s.name.toLowerCase().includes(query);
@@ -353,7 +356,7 @@ export default function App() {
 
       return true;
     });
-  }, [services, selectedFolderId, searchQuery, selectedCategory, statusFilter]);
+  }, [scopedServices, searchQuery, selectedCategory, statusFilter]);
 
   if (!user) {
     return <LoginScreen onLoginSuccess={handleLoginSuccess} />;
@@ -644,7 +647,7 @@ export default function App() {
                       onChange={(e) => setSelectedCategory(e.target.value)}
                       className="px-2.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-700 font-medium focus:outline-none focus:border-emerald-500"
                     >
-                      <option value="all">Todas las categorías ({services.length})</option>
+                      <option value="all">Todas las categorías ({scopedServices.length})</option>
                       {categories.map((c) => (
                         <option key={c} value={c}>
                           {c}
@@ -663,7 +666,7 @@ export default function App() {
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      Todos ({services.length})
+                      Todos ({scopedServices.length})
                     </button>
                     <button
                       onClick={() => setStatusFilter('online')}
@@ -674,7 +677,7 @@ export default function App() {
                       }`}
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                      <span>Activos ({services.filter((s) => s.status === 'online').length})</span>
+                      <span>Activos ({scopedServices.filter((s) => s.status === 'online').length})</span>
                     </button>
                     <button
                       onClick={() => setStatusFilter('offline')}
@@ -685,7 +688,7 @@ export default function App() {
                       }`}
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                      <span>Caídos ({services.filter((s) => s.status === 'offline').length})</span>
+                      <span>Caídos ({scopedServices.filter((s) => s.status === 'offline').length})</span>
                     </button>
                   </div>
 
