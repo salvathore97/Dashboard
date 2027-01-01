@@ -51,11 +51,11 @@ export function getProcurementRequest(id: string): ProcurementRecord | null {
   return row;
 }
 
-async function runApifyActor(actorId: string, token: string, input: any): Promise<any[]> {
+async function runApifyActor(actorId: string, token: string, input: any): Promise<{ items: any[]; error?: string }> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 35000);
+  const timeoutId = setTimeout(() => controller.abort(), 65000);
   try {
-    const url = `https://api.apify.com/v2/acts/${encodeURIComponent(actorId)}/run-sync-get-dataset-items?token=${encodeURIComponent(token)}&limit=5`;
+    const url = `https://api.apify.com/v2/acts/${encodeURIComponent(actorId)}/run-sync-get-dataset-items?token=${encodeURIComponent(token)}&limit=12&maxItems=12`;
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -63,19 +63,22 @@ async function runApifyActor(actorId: string, token: string, input: any): Promis
       body: JSON.stringify(input),
     });
     clearTimeout(timeoutId);
-    if (!res.ok) return [];
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      return { items: [], error: `Apify HTTP ${res.status}: ${txt.slice(0, 120)}` };
+    }
     const data = await res.json().catch(() => []);
-    return Array.isArray(data) ? data : [];
-  } catch {
+    return { items: Array.isArray(data) ? data : [] };
+  } catch (err: any) {
     clearTimeout(timeoutId);
-    return [];
+    return { items: [], error: err?.name === 'AbortError' ? 'Apify timeout (>45s)' : err?.message };
   }
 }
 
 export async function searchProductsViaApify(
   query: string,
   source: 'amazon' | 'aliexpress' | 'both'
-): Promise<{ items: ScrapedProduct[]; apifyConfigured: boolean }> {
+): Promise<{ items: ScrapedProduct[]; apifyConfigured: boolean; error?: string }> {
   const apifyConn = getDecryptedConnectionsByType('apify')[0];
   if (!apifyConn || !apifyConn.secret) {
     return { items: [], apifyConfigured: false };
@@ -87,17 +90,27 @@ export async function searchProductsViaApify(
   const aliActor = customAli || 'epctex~aliexpress-scraper';
 
   const items: ScrapedProduct[] = [];
+  const errors: string[] = [];
 
   if (source === 'amazon' || source === 'both') {
-    const rawAmz = await runApifyActor(amazonActor, apifyConn.secret, {
-      categoryOrProductUrls: [{ url: `https://www.amazon.com/s?k=${encodeURIComponent(query)}` }],
-      maxItemsPerStartUrl: 5,
+    const { items: rawAmz, error } = await runApifyActor(amazonActor, apifyConn.secret, {
+      categoryUrls: [{ url: `https://www.amazon.com/s?k=${encodeURIComponent(query)}` }],
+      maxItemsPerStartUrl: 12,
+      maxSearchPagesPerKeyword: 3,
+      scrapeProductDetails: false,
     });
-    for (const r of rawAmz.slice(0, 5)) {
+    if (error) errors.push(`Amazon: ${error}`);
+    for (const r of rawAmz.slice(0, 8)) {
+      const priceStr =
+        r.price && typeof r.price === 'object' && r.price.value !== undefined
+          ? `${r.price.currency || '$'}${r.price.value}`
+          : r.price !== null && r.price !== undefined
+          ? String(r.price)
+          : String(r.priceText || 'N/D');
       items.push({
         source: 'amazon',
         title: String(r.title || r.name || query).slice(0, 120),
-        price: String(r.price?.value ?? r.price ?? r.priceText ?? 'N/D'),
+        price: priceStr,
         rating: String(r.stars ?? r.rating ?? '--'),
         url: String(r.url || r.productUrl || `https://www.amazon.com/s?k=${encodeURIComponent(query)}`),
       });
@@ -105,11 +118,12 @@ export async function searchProductsViaApify(
   }
 
   if (source === 'aliexpress' || source === 'both') {
-    const rawAli = await runApifyActor(aliActor, apifyConn.secret, {
+    const { items: rawAli, error } = await runApifyActor(aliActor, apifyConn.secret, {
       searchTerms: [query],
-      maxItems: 5,
+      maxItems: 8,
     });
-    for (const r of rawAli.slice(0, 5)) {
+    if (error) errors.push(`AliExpress: ${error}`);
+    for (const r of rawAli.slice(0, 8)) {
       items.push({
         source: 'aliexpress',
         title: String(r.title || r.subject || r.name || query).slice(0, 120),
@@ -120,7 +134,7 @@ export async function searchProductsViaApify(
     }
   }
 
-  return { items, apifyConfigured: true };
+  return { items, apifyConfigured: true, error: errors.length > 0 ? errors.join(' | ') : undefined };
 }
 
 export function createProcurementRequest(input: {
