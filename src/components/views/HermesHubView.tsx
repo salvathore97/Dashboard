@@ -25,8 +25,11 @@ Aquí puedo ayudarte con:
   const [loading, setLoading] = useState(false);
   const [ollamaConnected, setOllamaConnected] = useState<boolean>(false);
   const [ollamaModel, setOllamaModel] = useState<string>('Ollama');
+  const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [agents, setAgents] = useState<Array<{ id: string; name: string; type: string; model?: string; url?: string }>>([]);
   const [selectedAgentId, setSelectedAgentId] = useState<string>('ollama-default');
+  const [modelOverride, setModelOverride] = useState<string>('');
+  const [temperature, setTemperature] = useState<number>(0.7);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -44,13 +47,24 @@ Aquí puedo ayudarte con:
       })
       .catch(() => {});
 
+    apiFetch('/api/ai/ollama-models')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && Array.isArray(data.models)) setOllamaModels(data.models);
+      })
+      .catch(() => {});
+
     apiFetch('/api/ai/agents')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data && Array.isArray(data.agents)) {
           setAgents(data.agents);
-          const firstChat = data.agents.find((a: any) => a.type !== 'deskrpg');
-          if (firstChat) setSelectedAgentId(firstChat.id);
+          const firstOllama = data.agents.find((a: any) => a.type === 'ollama');
+          const firstChat = firstOllama || data.agents.find((a: any) => a.type !== 'deskrpg');
+          if (firstChat) {
+            setSelectedAgentId(firstChat.id);
+            setModelOverride(firstChat.model || '');
+          }
         }
       })
       .catch(() => {});
@@ -83,6 +97,8 @@ Aquí puedo ayudarte con:
           message: text,
           history: historyForApi,
           targetId: selectedAgentId,
+          modelOverride: modelOverride.trim() || undefined,
+          temperature,
         }),
       }).catch(() => null);
 
@@ -138,7 +154,12 @@ Aquí puedo ayudarte con:
           {agents.filter((a) => a.type !== 'deskrpg').length > 0 && (
             <select
               value={selectedAgentId}
-              onChange={(e) => setSelectedAgentId(e.target.value)}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setSelectedAgentId(nextId);
+                const found = agents.find((a) => a.id === nextId);
+                setModelOverride(found?.model || '');
+              }}
               className="px-3 py-2 bg-white border border-purple-200 rounded-xl text-xs font-bold text-purple-900 shadow-2xs"
             >
               {agents
@@ -281,8 +302,73 @@ Aquí puedo ayudarte con:
           </div>
         </div>
 
-        {/* Status Column (1 Column) - No credentials or backend URLs exposed */}
+        {/* Status & Parameters Column (1 Column) */}
         <div className="space-y-4">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+            <h3 className="text-sm font-bold text-slate-900">Parámetros del Chat</h3>
+            <div className="space-y-2.5 text-xs">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Modelo activo
+                </label>
+                {(() => {
+                  const activeAgent = agents.find((a) => a.id === selectedAgentId);
+                  if (activeAgent?.type === 'ollama' && ollamaModels.length > 0) {
+                    return (
+                      <select
+                        value={modelOverride || ollamaModel}
+                        onChange={(e) => setModelOverride(e.target.value)}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs"
+                      >
+                        {ollamaModels.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    );
+                  }
+                  if (activeAgent?.type === 'gemini') {
+                    return (
+                      <select
+                        value={modelOverride || 'gemini-2.5-flash'}
+                        onChange={(e) => setModelOverride(e.target.value)}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs"
+                      >
+                        <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+                        <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+                      </select>
+                    );
+                  }
+                  return (
+                    <input
+                      type="text"
+                      value={modelOverride}
+                      onChange={(e) => setModelOverride(e.target.value)}
+                      placeholder={activeAgent?.model || ollamaModel}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs"
+                    />
+                  );
+                })()}
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Temperatura ({temperature})
+                </label>
+                <select
+                  value={temperature}
+                  onChange={(e) => setTemperature(Number(e.target.value))}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs"
+                >
+                  <option value={0.2}>0.2 — Preciso / Técnico</option>
+                  <option value={0.7}>0.7 — Balanceado</option>
+                  <option value={1.0}>1.0 — Creativo</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -300,20 +386,22 @@ Aquí puedo ayudarte con:
               </span>
             </div>
             <p className="text-xs text-slate-500 mb-3">
-              La conexión y credenciales de Ollama se gestionan de forma segura en el backend.
+              Las credenciales se gestionan cifradas en la Bóveda del backend.
             </p>
             <div className="space-y-2 text-xs font-mono">
               <div className="flex justify-between p-2 rounded-lg bg-slate-50 border border-slate-200">
-                <span className="text-slate-500">Modelo activo:</span>
-                <span className="font-bold text-slate-800">{ollamaModel}</span>
+                <span className="text-slate-500">Motor:</span>
+                <span className="font-bold text-slate-800 truncate max-w-[140px]">
+                  {agents.find((a) => a.id === selectedAgentId)?.name || 'Ollama'}
+                </span>
+              </div>
+              <div className="flex justify-between p-2 rounded-lg bg-slate-50 border border-slate-200">
+                <span className="text-slate-500">Modelo:</span>
+                <span className="font-bold text-slate-800">{modelOverride || ollamaModel}</span>
               </div>
               <div className="flex justify-between p-2 rounded-lg bg-slate-50 border border-slate-200">
                 <span className="text-slate-500">Programas:</span>
                 <span className="font-bold text-emerald-700">{services.length} registrados</span>
-              </div>
-              <div className="flex justify-between p-2 rounded-lg bg-slate-50 border border-slate-200">
-                <span className="text-slate-500">Modo de Chequeo:</span>
-                <span className="font-bold text-teal-700">HTTP Pings Directos</span>
               </div>
             </div>
           </div>

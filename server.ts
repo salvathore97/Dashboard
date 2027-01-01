@@ -1084,6 +1084,22 @@ app.get('/api/ai/agents', requireAuth, (_req: Request, res: Response) => {
   res.json({ success: true, agents: getAvailableAgents() });
 });
 
+app.get('/api/ai/ollama-models', requireAuth, async (_req: Request, res: Response) => {
+  const { baseUrl } = getOllamaConfig();
+  try {
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), 4000);
+    const r = await fetch(`${baseUrl}/api/tags`, { signal: controller.signal });
+    clearTimeout(t);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d: any = await r.json();
+    const models = Array.isArray(d?.models) ? d.models.map((m: any) => m.name) : [];
+    res.json({ success: true, models });
+  } catch {
+    res.json({ success: true, models: [] });
+  }
+});
+
 app.get('/api/ai/status', requireAuth, async (_req: Request, res: Response) => {
   const { baseUrl, model } = getOllamaConfig();
   try {
@@ -1099,13 +1115,16 @@ app.get('/api/ai/status', requireAuth, async (_req: Request, res: Response) => {
 
 const handleAiChat = async (req: Request, res: Response) => {
   try {
-    const { message, history, targetId } = req.body;
+    const { message, history, targetId, modelOverride, temperature } = req.body;
     if (!message) {
       res.status(400).json({ error: 'El mensaje para Launchpad AI es requerido' });
       return;
     }
 
-    const { reply, toolResults, provider } = await processAiChat(message, history || [], targetId);
+    const { reply, toolResults, provider } = await processAiChat(message, history || [], targetId, {
+      modelOverride,
+      temperature: temperature !== undefined ? Number(temperature) : undefined,
+    });
     const updatedServices = db.getServices();
     const stats = db.getStats();
 

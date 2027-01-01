@@ -45,7 +45,7 @@ export function getAvailableAgents() {
   }
 
   for (const c of conns) {
-    if (['ollama', 'hermes', 'openrouter', 'openai', 'deskrpg'].includes(c.type)) {
+    if (['ollama', 'hermes', 'openrouter', 'openai', 'gemini', 'deskrpg'].includes(c.type)) {
       agents.push({
         id: c.id,
         name: c.name,
@@ -235,16 +235,57 @@ async function executeTool(name: string, args: any = {}) {
 export async function processAiChat(
   userMessage: string,
   history: AiChatMessage[] = [],
-  targetId?: string
+  targetId?: string,
+  options?: { modelOverride?: string; temperature?: number }
 ): Promise<{ reply: string; toolResults: any[]; provider: string }> {
-  // Route to Hermes Agent, OpenRouter, or OpenAI if selected from vault
+  const temp = typeof options?.temperature === 'number' ? options.temperature : 0.7;
+
+  // Route to Gemini, Hermes Agent, OpenRouter, or OpenAI if selected from vault
   if (targetId && targetId !== 'ollama-default') {
     const conn = getDecryptedConnectionById(targetId);
+    if (conn && conn.type === 'gemini') {
+      const modelName = options?.modelOverride || conn.model || 'gemini-2.5-flash';
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 35000);
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(conn.secret)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [
+                ...history.slice(-6).map((m) => ({
+                  role: m.role === 'assistant' ? 'model' : 'user',
+                  parts: [{ text: m.content }],
+                })),
+                { role: 'user', parts: [{ text: userMessage }] },
+              ],
+              generationConfig: { temperature: temp },
+            }),
+          }
+        );
+        clearTimeout(timeoutId);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data: any = await res.json();
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || 'Sin respuesta de Gemini.';
+        return { reply: text, toolResults: [], provider: `gemini:${modelName}` };
+      } catch (err: any) {
+        return {
+          reply: `No se pudo conectar con ${conn.name}: ${err?.message || 'Error de red'}.`,
+          toolResults: [],
+          provider: 'gemini:error',
+        };
+      }
+    }
+
     if (conn && (conn.type === 'hermes' || conn.type === 'openrouter' || conn.type === 'openai')) {
       const endpointBase =
         conn.base_url ||
         (conn.type === 'openrouter' ? 'https://openrouter.ai/api/v1' : 'https://api.openai.com/v1');
-      const modelName = conn.model || (conn.type === 'hermes' ? 'hermes-agent' : 'openai/gpt-4o-mini');
+      const modelName =
+        options?.modelOverride || conn.model || (conn.type === 'hermes' ? 'hermes-agent' : 'openai/gpt-4o-mini');
       try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 35000);
@@ -257,6 +298,7 @@ export async function processAiChat(
           signal: controller.signal,
           body: JSON.stringify({
             model: modelName,
+            temperature: temp,
             messages: [
               ...history.slice(-6).map((m) => ({
                 role: m.role === 'assistant' ? 'assistant' : 'user',
@@ -285,7 +327,9 @@ export async function processAiChat(
     }
   }
 
-  const { baseUrl, model } = getOllamaConfig();
+  const ollamaCfg = getOllamaConfig();
+  const baseUrl = ollamaCfg.baseUrl;
+  const model = options?.modelOverride || ollamaCfg.model;
 
   const systemInstruction = `
 Eres Launchpad AI, un asistente especializado en DevOps y monitoreo de infraestructura web y aplicaciones.

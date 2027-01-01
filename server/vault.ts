@@ -292,6 +292,18 @@ export async function testVaultConnection(id: string): Promise<{ ok: boolean; st
       });
       ok = res.ok;
       detail = ok ? 'Anthropic API Key válida' : `HTTP ${res.status}`;
+    } else if (conn.type === 'gemini') {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(conn.secret)}`,
+        { signal: controller.signal }
+      );
+      ok = res.ok;
+      if (ok) {
+        const d: any = await res.json().catch(() => ({}));
+        detail = `Gemini OK (${Array.isArray(d?.models) ? d.models.length : 0} modelos)`;
+      } else {
+        detail = `HTTP ${res.status}`;
+      }
     } else if (conn.type === 'chatwoot') {
       const res = await fetch(`${conn.base_url}/api/v1/profile`, {
         headers: { api_access_token: conn.secret },

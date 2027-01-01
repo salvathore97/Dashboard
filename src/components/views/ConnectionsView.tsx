@@ -35,6 +35,7 @@ const CONNECTION_TYPES = [
   { id: 'openrouter', label: 'OpenRouter API', defaultUrl: 'https://openrouter.ai/api/v1', defaultModel: 'openai/gpt-4o-mini' },
   { id: 'openai', label: 'OpenAI API', defaultUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini' },
   { id: 'anthropic', label: 'Anthropic Claude', defaultUrl: 'https://api.anthropic.com', defaultModel: 'claude-3-5-sonnet-latest' },
+  { id: 'gemini', label: 'Google Gemini API', defaultUrl: 'https://generativelanguage.googleapis.com', defaultModel: 'gemini-2.5-flash' },
   { id: 'chatwoot', label: 'Chatwoot CRM', defaultUrl: 'https://chatwoot.salvathore.lat', defaultModel: '1' },
   { id: 'apify', label: 'Apify (Amazon / AliExpress)', defaultUrl: 'https://api.apify.com', defaultModel: 'junglee~free-amazon-product-scraper|epctex~aliexpress-scraper' },
   { id: 'erp_insforge', label: 'ERP Facturación (InsForge)', defaultUrl: 'https://bdai.salvathore.lat', defaultModel: '1' },
