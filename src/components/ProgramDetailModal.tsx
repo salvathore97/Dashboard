@@ -10,6 +10,7 @@ import {
   GitBranch,
   RefreshCw,
   ExternalLink,
+  Bot,
 } from 'lucide-react';
 import { ServiceItem } from '../types';
 import { apiFetch } from '../utils/api';
@@ -22,11 +23,14 @@ interface ProgramDetailModalProps {
 export const ProgramDetailModal: React.FC<ProgramDetailModalProps> = ({ service, onClose }) => {
   const [loading, setLoading] = useState(false);
   const [telemetry, setTelemetry] = useState<any>(null);
+  const [diagnosing, setDiagnosing] = useState(false);
+  const [diagnosis, setDiagnosis] = useState<{ text: string; agent: string } | null>(null);
 
   useEffect(() => {
     if (!service) return;
     setLoading(true);
     setTelemetry(null);
+    setDiagnosis(null);
     apiFetch(`/api/services/${service.id}/telemetry`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -37,6 +41,22 @@ export const ProgramDetailModal: React.FC<ProgramDetailModalProps> = ({ service,
   }, [service]);
 
   if (!service) return null;
+
+  const handleDiagnose = async (agent: 'gabriel' | 'mateo') => {
+    setDiagnosing(true);
+    try {
+      const res = await apiFetch(`/api/services/${service.id}/diagnose`, {
+        method: 'POST',
+        body: JSON.stringify({ agent }),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setDiagnosis({ text: d.diagnosis, agent });
+      }
+    } finally {
+      setDiagnosing(false);
+    }
+  };
 
   const coolifyApp = telemetry?.coolifyApp;
   const host = coolifyApp?.hostTelemetry || telemetry?.localTelemetry;
@@ -218,6 +238,40 @@ export const ProgramDetailModal: React.FC<ProgramDetailModalProps> = ({ service,
                       </span>
                     </div>
                   </div>
+                </div>
+              )}
+            </div>
+
+            {/* Hermes DevOps / GitHub Diagnosis */}
+            <div className="p-4 rounded-xl bg-purple-50/50 border border-purple-200 space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-purple-900">
+                  <Bot className="w-4 h-4 text-purple-600" />
+                  <span>Diagnóstico con Agentes Hermes</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleDiagnose('gabriel')}
+                    disabled={diagnosing}
+                    className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {diagnosing ? 'Analizando...' : 'Diagnosticar (gabriel DevOps)'}
+                  </button>
+                  <button
+                    onClick={() => handleDiagnose('mateo')}
+                    disabled={diagnosing}
+                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-purple-50 text-purple-800 border border-purple-300 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Revisar Repo (mateo GitHub)
+                  </button>
+                </div>
+              </div>
+              {diagnosis && (
+                <div className="p-3 rounded-xl bg-white border border-purple-200 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed">
+                  <span className="text-[10px] font-mono font-bold text-purple-700 block mb-1">
+                    Respuesta de @{diagnosis.agent}:
+                  </span>
+                  {diagnosis.text}
                 </div>
               )}
             </div>
