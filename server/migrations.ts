@@ -401,6 +401,30 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 16,
+    name: '016_create_email_messages_table',
+    up: (db: SqlDatabase) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS email_messages (
+          id TEXT PRIMARY KEY,
+          direction TEXT NOT NULL DEFAULT 'inbound',
+          from_email TEXT NOT NULL,
+          to_email TEXT NOT NULL,
+          subject TEXT NOT NULL,
+          body_text TEXT NOT NULL,
+          dept_id TEXT DEFAULT 'dept_sales',
+          agent_profile TEXT DEFAULT 'valeria',
+          ai_draft TEXT DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'unread',
+          resend_id TEXT DEFAULT '',
+          approved_by TEXT DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 /**

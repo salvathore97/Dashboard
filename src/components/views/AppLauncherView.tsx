@@ -18,6 +18,7 @@ import {
   ExternalLink,
   Workflow,
   Scale,
+  Mail,
 } from 'lucide-react';
 import { SidebarTab, SystemStats } from '../../types';
 
@@ -70,6 +71,15 @@ export const AppLauncherView: React.FC<AppLauncherViewProps> = ({ stats, onSelec
       icon: MessageSquare,
       gradient: 'from-sky-500 to-blue-600',
       tab: 'crm',
+    },
+    {
+      id: 'email',
+      label: 'Correo & Borradores',
+      subtitle: 'Resend + Cloudflare IA',
+      group: 'empresa',
+      icon: Mail,
+      gradient: 'from-sky-600 to-indigo-600',
+      tab: 'email',
     },
     {
       id: 'procurement',

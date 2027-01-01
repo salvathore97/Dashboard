@@ -136,6 +136,7 @@ export type SidebarTab =
   | 'agents'
   | 'procurement'
   | 'n8n'
+  | 'email'
   | 'crm'
   | 'dept_sales'
   | 'dept_admin'

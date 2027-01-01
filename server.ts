@@ -64,6 +64,14 @@ import {
   runPreReviewChecklistRD,
 } from './server/enterprise.js';
 import {
+  listEmailMessages,
+  createInboundEmailMessage,
+  generateEmailAiDraft,
+  sendEmailViaResend,
+  deleteEmailMessage,
+  getResendMeta,
+} from './server/email.js';
+import {
   getCoolifyOverview,
   getCoolifyAppDetailsByUrl,
   getLocalHostTelemetry,
@@ -1144,6 +1152,80 @@ app.post('/api/enterprise/legal/precheck', requireAuth, (req: Request, res: Resp
   res.json({ success: true, ...runPreReviewChecklistRD(text) });
 });
 
+// ==================== CORREO & BORRADORES (RESEND + AGENTES) ====================
+app.get('/api/email/messages', requireAuth, (_req: Request, res: Response) => {
+  try {
+    res.json({
+      success: true,
+      emails: listEmailMessages(60),
+      ...getResendMeta(),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error cargando correos' });
+  }
+});
+
+app.post('/api/email/messages', requireAuth, (req: Request, res: Response) => {
+  try {
+    const { from_email, to_email, subject, body_text, direction, agent_profile, autoDraft } = req.body || {};
+    if (!to_email || !subject || !body_text) {
+      res.status(400).json({ error: 'Destinatario, asunto y contenido son obligatorios' });
+      return;
+    }
+    const created = createInboundEmailMessage({
+      from_email: String(from_email || getResendMeta().senderDefault),
+      to_email: String(to_email),
+      subject: String(subject),
+      body_text: String(body_text),
+      direction: direction === 'outbound' ? 'outbound' : 'inbound',
+      agent_profile: agent_profile ? String(agent_profile) : undefined,
+      autoDraft: Boolean(autoDraft),
+    });
+    res.status(201).json({ success: true, email: created });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error registrando correo' });
+  }
+});
+
+app.post('/api/email/messages/:id/draft', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const updated = await generateEmailAiDraft(req.params.id, req.body?.agent_profile);
+    if (!updated) {
+      res.status(404).json({ error: 'Correo no encontrado' });
+      return;
+    }
+    res.json({ success: true, email: updated });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error generando borrador' });
+  }
+});
+
+app.post('/api/email/messages/:id/send', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const { id } = req.params;
+  const targetId = id === 'direct' ? null : id;
+  const result = await sendEmailViaResend(
+    targetId,
+    {
+      from_email: req.body?.from_email,
+      to_email: String(req.body?.to_email || ''),
+      subject: String(req.body?.subject || ''),
+      body_text: String(req.body?.body_text || ''),
+      agent_profile: req.body?.agent_profile,
+    },
+    req.authUser?.username || 'admin'
+  );
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.json({ success: true, ...result });
+});
+
+app.delete('/api/email/messages/:id', requireAuth, (req: Request, res: Response) => {
+  deleteEmailMessage(req.params.id);
+  res.json({ success: true });
+});
+
 // ==================== AGENTS WORKFLOW & APPROVALS (HERMES + DESKRPG) ====================
 app.get('/api/agents/overview', requireAuth, async (_req: Request, res: Response) => {
   try {
@@ -1572,6 +1654,23 @@ const registerExternalRoutes = (prefix: string) => {
       tasks: tasks.map((t) => ({ id: t.id, title: t.title, agent_profile: t.agent_profile })),
       procurement: procurement.map((p) => ({ id: p.id, product_query: p.product_query, quantity: p.quantity })),
     });
+  });
+
+  app.post(`${prefix}/email/inbound`, requireApiKey, (req: Request, res: Response) => {
+    const { from, to, subject, text } = req.body || {};
+    if (!from || !text) {
+      res.status(400).json({ error: 'from y text son obligatorios' });
+      return;
+    }
+    const created = createInboundEmailMessage({
+      from_email: String(from),
+      to_email: String(to || 'ventas@salvathore.lat'),
+      subject: String(subject || '(Sin asunto)'),
+      body_text: String(text),
+      direction: 'inbound',
+      autoDraft: true,
+    });
+    res.status(201).json({ success: true, email: created });
   });
 };
 
