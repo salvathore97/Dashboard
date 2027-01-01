@@ -328,23 +328,42 @@ export async function processAiChat(
   }
 
   const ollamaCfg = getOllamaConfig();
-  const baseUrl = ollamaCfg.baseUrl;
-  const model = options?.modelOverride || ollamaCfg.model;
+  const selectedVaultOllama =
+    targetId && targetId !== 'ollama-default' ? getDecryptedConnectionById(targetId) : null;
+  const baseUrl = (
+    selectedVaultOllama?.type === 'ollama' && selectedVaultOllama.base_url
+      ? selectedVaultOllama.base_url
+      : ollamaCfg.baseUrl
+  ).replace(/\/+$/, '');
+  const model =
+    options?.modelOverride ||
+    (selectedVaultOllama?.type === 'ollama' && selectedVaultOllama.model
+      ? selectedVaultOllama.model
+      : ollamaCfg.model);
+
+  const liveStats = db.getStats();
+  const allServicesSnapshot = db.getServices();
+  const offlineSnapshot = allServicesSnapshot
+    .filter((s) => s.status === 'offline')
+    .map((s) => `${s.name} (${s.url})`)
+    .join(', ');
+  const degradedSnapshot = allServicesSnapshot
+    .filter((s) => s.status === 'degraded')
+    .map((s) => `${s.name} (HTTP ${s.last_status_code || 'err'})`)
+    .join(', ');
 
   const systemInstruction = `
 Eres Launchpad AI, un asistente especializado en DevOps y monitoreo de infraestructura web y aplicaciones.
 Tu misión es gestionar el dashboard de URLs y programas del usuario almacenados en SQLite.
-Capacidades:
-- Monitorear páginas web y APIs.
-- Mostrar si están activos (anillo verde), caídos (anillo rojo) o degradados (amarillo).
-- Agregar nuevas URLs y probarlas de inmediato.
-- Consultar estabilidad, uptime y latencia.
-- Eliminar servicios cuando el usuario lo solicite.
+
+Resumen en tiempo real de SQLite ahora mismo:
+- Total programas: ${liveStats.total} | Online (verde): ${liveStats.online} | Degradados (amarillo): ${liveStats.degraded} | Caídos (rojo): ${liveStats.offline} | Latencia promedio: ${liveStats.avgLatency}ms | Uptime: ${liveStats.avgUptime}%
+- Caídos ahora: ${offlineSnapshot || 'Ninguno'}
+- Degradados ahora: ${degradedSnapshot || 'Ninguno'}
 
 Instrucciones:
-- Responde siempre de forma amigable, profesional y concisa en español.
-- Utiliza las herramientas (tools) disponibles para consultar la base de datos o modificar los servicios en SQLite.
-- Cuando agregues una página, infórmale al usuario si el primer chequeo fue exitoso y su latencia.
+- Responde siempre en español claro y conciso usando estos datos exactos si preguntan por el estado o servicios caídos.
+- Usa las herramientas (tools) cuando necesites agregar URLs, eliminar un servicio o ejecutar un ping/chequeo en vivo.
   `.trim();
 
   const messages: any[] = [
@@ -358,7 +377,7 @@ Instrucciones:
 
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    const timeoutId = setTimeout(() => controller.abort(), 90000);
 
     const res = await fetch(`${baseUrl}/api/chat`, {
       method: 'POST',
@@ -366,8 +385,13 @@ Instrucciones:
       signal: controller.signal,
       body: JSON.stringify({
         model,
+        think: false,
         messages,
         tools: ollamaTools,
+        options: {
+          num_ctx: 8192,
+          temperature: temp,
+        },
         stream: false,
       }),
     });
@@ -405,7 +429,7 @@ Instrucciones:
       }
 
       const followUpController = new AbortController();
-      const followUpTimeout = setTimeout(() => followUpController.abort(), 30000);
+      const followUpTimeout = setTimeout(() => followUpController.abort(), 90000);
 
       const followUpRes = await fetch(`${baseUrl}/api/chat`, {
         method: 'POST',
@@ -413,7 +437,12 @@ Instrucciones:
         signal: followUpController.signal,
         body: JSON.stringify({
           model,
+          think: false,
           messages: followUpMessages,
+          options: {
+            num_ctx: 8192,
+            temperature: temp,
+          },
           stream: false,
         }),
       });
@@ -448,15 +477,20 @@ Instrucciones:
     console.warn(
       `[Launchpad AI] Ollama no disponible (${baseUrl}, modelo ${model}): ${error?.message}. Usando modo determinista.`
     );
-    const fallback = await handleDeterministicAgent(userMessage);
+    const fallback = await handleDeterministicAgent(userMessage, `${baseUrl} (${model}): ${error?.message || 'timeout'}`);
     return { ...fallback, provider: 'deterministic-fallback' };
   }
 }
 
 async function handleDeterministicAgent(
-  userMessage: string
+  userMessage: string,
+  ollamaErrorDetail = ''
 ): Promise<{ reply: string; toolResults: any[] }> {
-  const msg = userMessage.toLowerCase().trim();
+  const msg = userMessage
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
   const toolResults: any[] = [];
 
   const urlRegex = /(https?:\/\/[^\s]+)/i;
@@ -501,8 +535,11 @@ async function handleDeterministicAgent(
     msg.includes('status') ||
     msg.includes('estado') ||
     msg.includes('caid') ||
+    msg.includes('degradad') ||
     msg.includes('resumen') ||
-    msg.includes('cuantas')
+    msg.includes('cuant') ||
+    msg.includes('programa') ||
+    msg.includes('servicio')
   ) {
     const stats: any = await executeTool('get_system_status', {});
     toolResults.push({ tool: 'get_system_status', args: {}, result: stats });
@@ -537,12 +574,12 @@ async function handleDeterministicAgent(
   }
 
   return {
-    reply: `Launchpad AI listo (Ollama no conectado aún o en modo local). Puedes pedirme:
+    reply: `Launchpad AI en modo local (${ollamaErrorDetail || 'Ollama sin respuesta a tiempo'}). Puedes pedirme:
 1. "Agrega https://mi-sitio.com" para registrar y probar una nueva URL.
-2. "¿Cuál es el estado de mis programas?" para ver un resumen de servicios activos y caídos.
+2. "¿Cuál es el estado de mis programas?" o "¿Cuántos servicios están caídos?" para ver el resumen real.
 3. "Verifica todos los servicios" para lanzar un ping en tiempo real a todas las páginas.
 
-Tip: Configura tu URL de Ollama (ej. http://localhost:11434 o tu servidor en Coolify) en Launchpad AI Hub.`,
+Tip: Revisa tu conexión de Ollama Proxmox en Bóveda & Conexiones (modelo recomendado rápido: qwen2.5:3b o qwen3.5:9b).`,
     toolResults: [],
   };
 }

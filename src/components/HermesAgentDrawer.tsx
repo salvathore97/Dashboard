@@ -46,11 +46,21 @@ export const HermesAgentDrawer: React.FC<HermesAgentDrawerProps> = ({
   const [messages, setMessages] = useState<AiChatMessage[]>(INITIAL_MESSAGES);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [ollamaStatus, setOllamaStatus] = useState<{ connected: boolean; model: string }>({
+    connected: false,
+    model: '',
+  });
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (isOpen) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      apiFetch('/api/ai/status')
+        .then((r) => r.json())
+        .then((d) => {
+          if (d?.success) setOllamaStatus({ connected: Boolean(d.connected), model: String(d.model || '') });
+        })
+        .catch(() => {});
     }
   }, [messages, isOpen]);
 
@@ -138,10 +148,16 @@ export const HermesAgentDrawer: React.FC<HermesAgentDrawerProps> = ({
               <h2 className="text-sm font-bold text-slate-900 tracking-wide font-mono">
                 LAUNCHPAD AI // OLLAMA
               </h2>
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  ollamaStatus.connected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'
+                }`}
+              />
             </div>
             <p className="text-[11px] text-slate-500">
-              Conexión activa con SQLite y monitor HTTP
+              {ollamaStatus.connected
+                ? `Ollama conectado (${ollamaStatus.model || 'activo'}) · SQLite & HTTP`
+                : 'Modo local + SQLite y monitor HTTP'}
             </p>
           </div>
         </div>
@@ -192,6 +208,11 @@ export const HermesAgentDrawer: React.FC<HermesAgentDrawerProps> = ({
                 <>
                   <Bot className="w-3 h-3 text-purple-600" />
                   <span className="font-semibold text-slate-700">Launchpad AI</span>
+                  {msg.provider && (
+                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[9px] text-slate-600">
+                      {msg.provider}
+                    </span>
+                  )}
                 </>
               ) : (
                 <span className="font-semibold text-slate-700">Tú</span>
