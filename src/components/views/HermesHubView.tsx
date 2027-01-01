@@ -28,6 +28,7 @@ Aquí puedo ayudarte con:
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [agents, setAgents] = useState<Array<{ id: string; name: string; type: string; model?: string; url?: string }>>([]);
   const [selectedAgentId, setSelectedAgentId] = useState<string>('ollama-default');
+  const [discoveredHubModels, setDiscoveredHubModels] = useState<string[]>([]);
   const [modelOverride, setModelOverride] = useState<string>('');
   const [temperature, setTemperature] = useState<number>(0.7);
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -69,6 +70,23 @@ Aquí puedo ayudarte con:
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const active = agents.find((a) => a.id === selectedAgentId);
+    if (!active) return;
+    apiFetch('/api/vault/discover-models', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: active.id !== 'ollama-default' ? active.id : undefined,
+        type: active.type,
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && Array.isArray(d.models)) setDiscoveredHubModels(d.models);
+      })
+      .catch(() => {});
+  }, [selectedAgentId, agents]);
 
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || input).trim();
@@ -313,30 +331,24 @@ Aquí puedo ayudarte con:
                 </label>
                 {(() => {
                   const activeAgent = agents.find((a) => a.id === selectedAgentId);
-                  if (activeAgent?.type === 'ollama' && ollamaModels.length > 0) {
+                  const list =
+                    activeAgent?.type === 'ollama' && ollamaModels.length > 0
+                      ? Array.from(new Set([...ollamaModels, ...discoveredHubModels]))
+                      : discoveredHubModels;
+                  if (list.length > 0) {
+                    const current = modelOverride || activeAgent?.model || list[0];
+                    const merged = Array.from(new Set([...(current ? [current] : []), ...list]));
                     return (
                       <select
-                        value={modelOverride || ollamaModel}
+                        value={current}
                         onChange={(e) => setModelOverride(e.target.value)}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs"
                       >
-                        {ollamaModels.map((m) => (
+                        {merged.map((m) => (
                           <option key={m} value={m}>
                             {m}
                           </option>
                         ))}
-                      </select>
-                    );
-                  }
-                  if (activeAgent?.type === 'gemini') {
-                    return (
-                      <select
-                        value={modelOverride || 'gemini-2.5-flash'}
-                        onChange={(e) => setModelOverride(e.target.value)}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs"
-                      >
-                        <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-                        <option value="gemini-2.5-pro">gemini-2.5-pro</option>
                       </select>
                     );
                   }

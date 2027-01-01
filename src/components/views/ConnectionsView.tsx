@@ -41,6 +41,7 @@ const CONNECTION_TYPES = [
   { id: 'erp_company_api', label: 'ERP Empresa (API/MCP Solo Lectura sg_live_*)', defaultUrl: 'https://ai.salvathore.lat/mcp', defaultModel: 'read-only' },
   { id: 'erp_insforge', label: 'ERP Facturación Admin (InsForge)', defaultUrl: 'https://bdai.salvathore.lat', defaultModel: '1' },
   { id: 'n8n', label: 'n8n Automatizaciones', defaultUrl: 'https://n8n.salvathore.lat', defaultModel: '' },
+  { id: 'resend', label: 'Resend Email API', defaultUrl: 'https://api.resend.com', defaultModel: 'compras@salvathore.lat' },
   { id: 'coolify', label: 'Servidor Coolify', defaultUrl: 'https://coolify2.salvathore.lat', defaultModel: '' },
   { id: 'custom', label: 'API / Servicio Personalizado', defaultUrl: '', defaultModel: '' },
 ];
@@ -61,6 +62,36 @@ export const ConnectionsView: React.FC = () => {
   const [model, setModel] = useState('');
   const [secret, setSecret] = useState('');
   const [saving, setSaving] = useState(false);
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [customModelMode, setCustomModelMode] = useState(false);
+
+  const fetchModelsForModal = async (targetType: string, targetUrl: string, connId?: string, targetSecret?: string) => {
+    if (!['ollama', 'hermes', 'openrouter', 'openai', 'anthropic', 'gemini'].includes(targetType)) {
+      setDiscoveredModels([]);
+      return;
+    }
+    setLoadingModels(true);
+    try {
+      const res = await apiFetch('/api/vault/discover-models', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: connId,
+          type: targetType,
+          base_url: targetUrl,
+          secret: targetSecret || undefined,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setDiscoveredModels(Array.isArray(data.models) ? data.models : []);
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      setLoadingModels(false);
+    }
+  };
 
   const loadConnections = async () => {
     setLoading(true);
@@ -91,7 +122,9 @@ export const ConnectionsView: React.FC = () => {
     setBaseUrl(preset.defaultUrl);
     setModel(preset.defaultModel);
     setSecret('');
+    setCustomModelMode(false);
     setIsModalOpen(true);
+    fetchModelsForModal(preset.id, preset.defaultUrl);
   };
 
   const openEditModal = (c: SafeConnection) => {
@@ -101,18 +134,24 @@ export const ConnectionsView: React.FC = () => {
     setBaseUrl(c.base_url);
     setModel(c.model);
     setSecret(''); // Never pre-fill encrypted secret
+    setCustomModelMode(false);
     setIsModalOpen(true);
+    fetchModelsForModal(c.type, c.base_url, c.id);
   };
 
   const handleTypeChange = (nextType: string) => {
     setType(nextType);
+    setCustomModelMode(false);
     if (!editing) {
       const preset = CONNECTION_TYPES.find((t) => t.id === nextType);
       if (preset) {
         setBaseUrl(preset.defaultUrl);
         setModel(preset.defaultModel);
+        fetchModelsForModal(nextType, preset.defaultUrl);
+        return;
       }
     }
+    fetchModelsForModal(nextType, baseUrl, editing?.id, secret);
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -372,16 +411,55 @@ export const ConnectionsView: React.FC = () => {
                 />
               </div>
 
-              {['ollama', 'hermes', 'openrouter', 'openai', 'anthropic', 'gemini'].includes(type) && (
+              {['ollama', 'hermes', 'openrouter', 'openai', 'anthropic', 'gemini', 'resend'].includes(type) && (
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Modelo (opcional)</label>
-                  <input
-                    type="text"
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    placeholder="llama3.1, gpt-4o-mini..."
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono"
-                  />
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-semibold text-slate-700">
+                      {type === 'resend' ? 'Correo Remitente (opcional)' : 'Modelo'}
+                    </label>
+                    {type !== 'resend' && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => fetchModelsForModal(type, baseUrl, editing?.id, secret)}
+                          disabled={loadingModels}
+                          className="text-[11px] font-bold text-indigo-600 hover:underline inline-flex items-center gap-1"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${loadingModels ? 'animate-spin' : ''}`} />
+                          {loadingModels ? 'Cargando...' : 'Cargar modelos'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCustomModelMode(!customModelMode)}
+                          className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 underline"
+                        >
+                          {customModelMode ? 'Usar lista' : 'Escribir manual'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {type !== 'resend' && !customModelMode && (discoveredModels.length > 0 || model) ? (
+                    <select
+                      value={model}
+                      onChange={(e) => setModel(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs"
+                    >
+                      <option value="">-- Selecciona un modelo --</option>
+                      {Array.from(new Set([...(model ? [model] : []), ...discoveredModels])).map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={model}
+                      onChange={(e) => setModel(e.target.value)}
+                      placeholder={type === 'resend' ? 'compras@salvathore.lat' : 'llama3.1, gemini-2.5-flash...'}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono"
+                    />
+                  )}
                 </div>
               )}
 

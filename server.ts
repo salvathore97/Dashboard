@@ -13,6 +13,7 @@ import {
   updateConnection,
   deleteConnection,
   testVaultConnection,
+  discoverModelsForConnection,
 } from './server/vault.js';
 import {
   getChatwootConfig,
@@ -1353,6 +1354,16 @@ app.delete('/api/vault/connections/:id', requireAuth, requireAdmin, (req: Reques
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Error al eliminar conexión' });
+  }
+});
+
+app.post('/api/vault/discover-models', requireAuth, requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const { id, type, base_url, secret } = req.body || {};
+    const result = await discoverModelsForConnection({ id, type, base_url, secret });
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error consultando modelos' });
   }
 });
 

@@ -15,6 +15,7 @@ export type ConnectionType =
   | 'erp_insforge'
   | 'erp_company_api'
   | 'n8n'
+  | 'resend'
   | 'custom';
 
 export interface SafeConnectionItem {
@@ -373,6 +374,20 @@ export async function testVaultConnection(id: string): Promise<{ ok: boolean; st
       } else {
         detail = `HTTP ${res.status}`;
       }
+    } else if (conn.type === 'resend') {
+      const base = (conn.base_url || 'https://api.resend.com').replace(/\/+$/, '');
+      const res = await fetch(`${base}/domains`, {
+        headers: { Authorization: `Bearer ${conn.secret}` },
+        signal: controller.signal,
+      });
+      ok = res.ok;
+      if (ok) {
+        const d: any = await res.json().catch(() => ({}));
+        const count = Array.isArray(d?.data) ? d.data.length : 0;
+        detail = `Resend OK (${count} dominio${count === 1 ? '' : 's'})`;
+      } else {
+        detail = `HTTP ${res.status}`;
+      }
     } else {
       const headers: Record<string, string> = {};
       if (conn.secret) headers['Authorization'] = `Bearer ${conn.secret}`;
@@ -397,4 +412,97 @@ export async function testVaultConnection(id: string): Promise<{ ok: boolean; st
   }
 
   return { ok, status: statusStr, detail };
+}
+
+const FALLBACK_MODELS_BY_TYPE: Record<string, string[]> = {
+  ollama: ['qwen3.5:9b', 'qwen2.5:3b', 'qwen2.5-coder:7b', 'qwen2.5-coder:14b', 'llama3.1'],
+  gemini: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'],
+  openrouter: [
+    'openai/gpt-4o-mini',
+    'google/gemini-2.5-flash',
+    'anthropic/claude-sonnet-4',
+    'deepseek/deepseek-chat-v3-0324',
+    'meta-llama/llama-3.3-70b-instruct',
+  ],
+  openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
+  anthropic: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest', 'claude-3-5-haiku-latest'],
+  hermes: ['hermes-agent', 'default'],
+};
+
+export async function discoverModelsForConnection(input: {
+  id?: string;
+  type: string;
+  base_url?: string;
+  secret?: string;
+}): Promise<{ models: string[]; live: boolean; note?: string }> {
+  const saved = input.id ? getDecryptedConnectionById(input.id) : null;
+  const type = String(input.type || saved?.type || '');
+  const base = (input.base_url || saved?.base_url || '').replace(/\/+$/, '');
+  const secret = (input.secret || '').trim() || saved?.secret || '';
+  const defaults = FALLBACK_MODELS_BY_TYPE[type] || [];
+
+  try {
+    if (type === 'ollama') {
+      const targetUrl = base || process.env.OLLAMA_BASE_URL || 'http://10.0.0.91:11434';
+      const res = await fetch(`${targetUrl}/api/tags`, { signal: AbortSignal.timeout(5000) });
+      if (res.ok) {
+        const d: any = await res.json().catch(() => ({}));
+        const list = Array.isArray(d?.models) ? d.models.map((m: any) => String(m.name || m.model)).filter(Boolean) : [];
+        if (list.length > 0) return { models: list, live: true };
+      }
+    } else if (type === 'gemini' && secret) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(secret)}`,
+        { signal: AbortSignal.timeout(6000) }
+      );
+      if (res.ok) {
+        const d: any = await res.json().catch(() => ({}));
+        const list = (Array.isArray(d?.models) ? d.models : [])
+          .filter((m: any) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+          .map((m: any) => String(m.name || '').replace(/^models\//, ''))
+          .filter((name: string) => name.includes('gemini'));
+        if (list.length > 0) return { models: Array.from(new Set([...defaults, ...list])).slice(0, 30), live: true };
+      }
+    } else if (type === 'openrouter') {
+      const url = `${base || 'https://openrouter.ai/api/v1'}/models`;
+      const headers: Record<string, string> = {};
+      if (secret) headers['Authorization'] = `Bearer ${secret}`;
+      const res = await fetch(url, { headers, signal: AbortSignal.timeout(6000) });
+      if (res.ok) {
+        const d: any = await res.json().catch(() => ({}));
+        const list = (Array.isArray(d?.data) ? d.data : []).slice(0, 35).map((m: any) => String(m.id)).filter(Boolean);
+        if (list.length > 0) return { models: Array.from(new Set([...defaults, ...list])), live: true };
+      }
+    } else if (type === 'openai' && secret) {
+      const res = await fetch(`${base || 'https://api.openai.com/v1'}/models`, {
+        headers: { Authorization: `Bearer ${secret}` },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (res.ok) {
+        const d: any = await res.json().catch(() => ({}));
+        const list = (Array.isArray(d?.data) ? d.data : [])
+          .map((m: any) => String(m.id))
+          .filter((id: string) => /^(gpt-|o[1-9]|chatgpt-)/.test(id))
+          .slice(0, 25);
+        if (list.length > 0) return { models: Array.from(new Set([...defaults, ...list])), live: true };
+      }
+    } else if (type === 'hermes' && base) {
+      const headers: Record<string, string> = {};
+      if (secret) headers['Authorization'] = `Bearer ${secret}`;
+      const res = await fetch(`${base}/v1/models`, { headers, signal: AbortSignal.timeout(5000) });
+      if (res.ok) {
+        const d: any = await res.json().catch(() => ({}));
+        const list = (Array.isArray(d?.data) ? d.data : []).map((m: any) => String(m.id)).filter(Boolean);
+        if (list.length > 0) return { models: Array.from(new Set([...defaults, ...list])), live: true };
+      }
+    }
+  } catch {
+    /* fallback below */
+  }
+
+  return {
+    models: defaults,
+    live: false,
+    note: defaults.length > 0 ? 'Catálogo recomendado (guarda o prueba tu clave para listar en vivo)' : undefined,
+  };
 }
