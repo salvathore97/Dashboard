@@ -28,6 +28,13 @@ import {
   handleChatwootWebhook,
 } from './server/crm.js';
 import {
+  listAgentTasks,
+  createAgentTask,
+  decideAgentTask,
+  deleteAgentTask,
+  getLiveHermesAndDeskRpgStatus,
+} from './server/agents.js';
+import {
   getCoolifyOverview,
   getCoolifyAppDetailsByUrl,
   getLocalHostTelemetry,
@@ -763,6 +770,61 @@ app.post('/api/database/seed-demo', requireAuth, requireAdmin, (_req: Request, r
   } catch (err: any) {
     res.status(500).json({ error: err?.message });
   }
+});
+
+// ==================== AGENTS WORKFLOW & APPROVALS (HERMES + DESKRPG) ====================
+app.get('/api/agents/overview', requireAuth, async (_req: Request, res: Response) => {
+  try {
+    const [live, tasks] = await Promise.all([
+      getLiveHermesAndDeskRpgStatus(),
+      Promise.resolve(listAgentTasks()),
+    ]);
+    res.json({ success: true, live, tasks });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al obtener estado de agentes' });
+  }
+});
+
+app.post('/api/agents/tasks', requireAuth, (req: Request, res: Response) => {
+  try {
+    const { title, agent_profile, target_program, prompt } = req.body;
+    if (!title || !prompt) {
+      res.status(400).json({ error: 'Título e instrucciones son obligatorios' });
+      return;
+    }
+    const task = createAgentTask({
+      title,
+      agent_profile: agent_profile || 'default',
+      target_program: target_program || '',
+      prompt,
+    });
+    res.status(201).json({ success: true, task });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al crear tarea' });
+  }
+});
+
+app.post('/api/agents/tasks/:id/approve', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const updated = decideAgentTask(req.params.id, 'approved', req.authUser?.username || 'admin');
+  if (!updated) {
+    res.status(404).json({ error: 'Tarea no encontrada' });
+    return;
+  }
+  res.json({ success: true, task: updated });
+});
+
+app.post('/api/agents/tasks/:id/reject', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const updated = decideAgentTask(req.params.id, 'rejected', req.authUser?.username || 'admin');
+  if (!updated) {
+    res.status(404).json({ error: 'Tarea no encontrada' });
+    return;
+  }
+  res.json({ success: true, task: updated });
+});
+
+app.delete('/api/agents/tasks/:id', requireAuth, (req: Request, res: Response) => {
+  deleteAgentTask(req.params.id);
+  res.json({ success: true });
 });
 
 // ==================== CRM CHATWOOT <-> HERMES BRIDGE ====================

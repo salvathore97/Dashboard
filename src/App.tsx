@@ -24,6 +24,10 @@ import {
   AlertCircle,
   Pin,
   GripVertical,
+  Rocket,
+  Users,
+  MessageSquare,
+  Server,
 } from 'lucide-react';
 import { ServiceItem, FolderItem, CategoryItem, SystemStats, UserSession, SidebarTab } from './types';
 import { apiFetch, getStoredSession, setStoredSession, clearStoredSession } from './utils/api';
@@ -40,6 +44,7 @@ import { SettingsView } from './components/views/SettingsView';
 import { CoolifyView } from './components/views/CoolifyView';
 import { ConnectionsView } from './components/views/ConnectionsView';
 import { CrmView } from './components/views/CrmView';
+import { AgentsView } from './components/views/AgentsView';
 import { AddServiceModal } from './components/AddServiceModal';
 import { FolderModal } from './components/FolderModal';
 import { ProgramDetailModal } from './components/ProgramDetailModal';
@@ -468,6 +473,7 @@ export default function App() {
             <div className="flex items-center gap-2">
               <span className="font-extrabold text-sm text-slate-900 uppercase font-mono tracking-wider">
                 {currentTab === 'launchpad' && '🚀 Mis Programas'}
+                {currentTab === 'agents' && '🤖 Agentes & Aprobaciones'}
                 {currentTab === 'crm' && '💬 CRM Chatwoot'}
                 {currentTab === 'coolify' && '🖥️ Capacidad Coolify'}
                 {currentTab === 'connections' && '🔐 Bóveda & Conexiones'}
@@ -543,7 +549,7 @@ export default function App() {
         </header>
 
         {/* Views Container */}
-        <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-8 pb-24 md:pb-8 max-w-7xl w-full mx-auto">
           {/* TAB: LAUNCHPAD */}
           {currentTab === 'launchpad' && (
             <div className="space-y-6">
@@ -886,6 +892,9 @@ export default function App() {
             </div>
           )}
 
+          {/* TAB: AGENTS & APPROVALS */}
+          {currentTab === 'agents' && <AgentsView services={services} />}
+
           {/* TAB: CRM CHATWOOT */}
           {currentTab === 'crm' && <CrmView />}
 
@@ -977,7 +986,7 @@ export default function App() {
 
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs font-semibold bg-white border-slate-200 text-slate-900">
+        <div className="fixed bottom-20 md:bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs font-semibold bg-white border-slate-200 text-slate-900">
           {toast.type === 'success' ? (
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           ) : (
@@ -986,6 +995,32 @@ export default function App() {
           <span>{toast.message}</span>
         </div>
       )}
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-1.5 flex items-center justify-around shadow-lg">
+        {[
+          { id: 'launchpad' as SidebarTab, label: 'Programas', icon: Rocket },
+          { id: 'agents' as SidebarTab, label: 'Agentes', icon: Users },
+          { id: 'crm' as SidebarTab, label: 'CRM', icon: MessageSquare },
+          { id: 'coolify' as SidebarTab, label: 'Coolify', icon: Server },
+          { id: 'ai_hub' as SidebarTab, label: 'IA', icon: Bot },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = currentTab === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => setCurrentTab(item.id)}
+              className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold transition-colors ${
+                active ? 'text-emerald-700 bg-emerald-50' : 'text-slate-500'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

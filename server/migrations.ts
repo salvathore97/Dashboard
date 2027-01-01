@@ -202,6 +202,27 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 7,
+    name: '007_create_agent_tasks',
+    up: (db: SqlDatabase) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS agent_tasks (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          agent_profile TEXT NOT NULL DEFAULT 'default',
+          target_program TEXT DEFAULT '',
+          prompt TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'working',
+          agent_output TEXT DEFAULT '',
+          approved_by TEXT DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      db.run(`CREATE INDEX IF NOT EXISTS idx_agent_tasks_status ON agent_tasks(status);`);
+    },
+  },
 ];
 
 /**
