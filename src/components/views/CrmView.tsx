@@ -26,7 +26,7 @@ export const CrmView: React.FC = () => {
 
   // Reply & AI controls
   const [replyText, setReplyText] = useState('');
-  const [hermesProfile, setHermesProfile] = useState('default');
+  const [hermesProfile, setHermesProfile] = useState('jorge');
   const [isPrivateNote, setIsPrivateNote] = useState(false);
   const [generatingAi, setGeneratingAi] = useState(false);
   const [sending, setSending] = useState(false);
@@ -269,9 +269,23 @@ export const CrmView: React.FC = () => {
                     onChange={(e) => setHermesProfile(e.target.value)}
                     className="px-2.5 py-1.5 bg-white border border-purple-200 rounded-lg text-xs font-bold text-purple-800"
                   >
-                    <option value="default">Agente: default</option>
-                    <option value="marcos">Agente: marcos</option>
-                    <option value="sofia">Agente: sofia</option>
+                    <option value="jorge">jorge — Operador Chatwoot (Ollama)</option>
+                    <option value="lucas">lucas — Soporte al Cliente</option>
+                    <option value="sofia">sofia — Secretaría / Router (Ollama)</option>
+                    <option value="marcos">marcos — Compras y Cotizaciones (Ollama)</option>
+                    <option value="valeria">valeria — Estrategia y Ventas</option>
+                    <option value="victor">victor — Finanzas / Facturación</option>
+                    <option value="gabriel">gabriel — DevOps & Coolify</option>
+                    <option value="alex">alex — Arquitectura & Seguridad</option>
+                    <option value="mateo">mateo — Full-Stack GitHub</option>
+                    <option value="nicolas">nicolas — Auditor QA</option>
+                    <option value="camila">camila — Social & Visuals</option>
+                    <option value="elena">elena — Contenido & Hooks</option>
+                    <option value="steven">steven — Ghost CMS & Web</option>
+                    <option value="daniel">daniel — Logística</option>
+                    <option value="rodrigo">rodrigo — Benchmarking</option>
+                    <option value="diana">diana — Research</option>
+                    <option value="default">default — Principal (Ollama)</option>
                   </select>
                   <button
                     onClick={handleGenerateWithHermes}
