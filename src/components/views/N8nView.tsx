@@ -138,6 +138,43 @@ export const N8nView: React.FC = () => {
         ))}
       </div>
 
+      {/* Cloudflare Email Worker + Resend Integration Guide */}
+      <details className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs text-xs">
+        <summary className="cursor-pointer font-bold text-slate-900 flex items-center justify-between">
+          <span>📧 Conectar Correo de tu Dominio (Cloudflare Email Routing + Resend) → Flujos A2A en n8n</span>
+          <span className="text-[11px] text-emerald-700 font-mono">0 Costo Recepción</span>
+        </summary>
+        <div className="mt-3 space-y-2.5 text-slate-600">
+          <p>
+            1. En <strong>Cloudflare → salvathore.lat → Email → Email Routing → Email Workers</strong>, crea un Worker que envíe cada correo de{' '}
+            <code>ventas@salvathore.lat</code>, <code>compras@salvathore.lat</code> o <code>legal@salvathore.lat</code> directo a tu webhook de n8n{' '}
+            <code>https://n8n.salvathore.lat/webhook/inbound-email-a2a</code> (y además reenvíe copia a tu Gmail):
+          </p>
+          <pre className="p-3 rounded-xl bg-slate-950 text-slate-100 font-mono text-[11px] overflow-x-auto whitespace-pre">
+{`export default {
+  async email(message, env, ctx) {
+    const rawText = await new Response(message.raw).text();
+    const subject = message.headers.get("subject") || "(Sin asunto)";
+    await fetch("https://n8n.salvathore.lat/webhook/inbound-email-a2a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: message.from,
+        to: message.to,
+        subject,
+        text: rawText.slice(0, 6000)
+      })
+    });
+    await message.forward("tu-correo@gmail.com");
+  }
+}`}
+          </pre>
+          <p>
+            2. Para respuestas/alertas salientes de autorización humana, n8n usa tu API de <strong>Resend</strong> desde tu dominio verificado (<code>@salvathore.lat</code>).
+          </p>
+        </div>
+      </details>
+
       {/* Recent Executions */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
         <h3 className="text-sm font-bold text-slate-900">Ejecuciones Recientes</h3>

@@ -13,6 +13,9 @@ import {
   AlertTriangle,
   MessageSquareShare,
   RefreshCw,
+  CalendarClock,
+  FileSearch,
+  Trash2,
 } from 'lucide-react';
 import { ServiceItem, SidebarTab } from '../../types';
 import { apiFetch } from '../../utils/api';
@@ -305,6 +308,16 @@ export const DepartmentView: React.FC<DepartmentViewProps> = ({ department, serv
   const [a2aText, setA2aText] = useState('');
   const [sendingA2a, setSendingA2a] = useState(false);
 
+  // Legal RD: Radar Vencimientos & Pre-Review Checklist (0 Tokens)
+  const [legalDeadlines, setLegalDeadlines] = useState<any[]>([]);
+  const [dlTitle, setDlTitle] = useState('');
+  const [dlCounterparty, setDlCounterparty] = useState('');
+  const [dlRnc, setDlRnc] = useState('');
+  const [dlType, setDlType] = useState('Contrato');
+  const [dlExpires, setDlExpires] = useState('');
+  const [precheckText, setPrecheckText] = useState('');
+  const [precheckRes, setPrecheckRes] = useState<any>(null);
+
   const loadEnterpriseContext = async () => {
     try {
       const [statusRes, msgRes, skillsRes] = await Promise.all([
@@ -346,6 +359,13 @@ export const DepartmentView: React.FC<DepartmentViewProps> = ({ department, serv
               m.to_dept === cfg.policyId
           )
         );
+      }
+      if (cfg.policyId === 'dept_legal') {
+        const dlRes = await apiFetch('/api/enterprise/legal/deadlines');
+        if (dlRes.ok) {
+          const dlData = await dlRes.json();
+          setLegalDeadlines(dlData.deadlines || []);
+        }
       }
     } catch {
       /* ignore polling error */
@@ -840,6 +860,198 @@ export const DepartmentView: React.FC<DepartmentViewProps> = ({ department, serv
           )}
         </div>
       </div>
+
+      {/* Legal RD Specific Tools: 0-Token Pre-Review + Radar Vencimientos */}
+      {cfg.policyId === 'dept_legal' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {/* Pre-Review 0-Tokens */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <FileSearch className="w-4 h-4 text-amber-600" />
+              Pre-Filtro Contratos RD (0 Tokens antes de @legal)
+            </h3>
+            <p className="text-xs text-slate-500">
+              Detecta campos TBD, RNC/Cédula faltantes, jurisdicción extranjera, NCF/e-CF y riesgos Ley 16-92 sin gastar tokens de IA.
+            </p>
+            <textarea
+              rows={4}
+              value={precheckText}
+              onChange={(e) => setPrecheckText(e.target.value)}
+              placeholder="Pega aquí el texto o borrador del contrato / NDA..."
+              className="w-full p-3 rounded-xl border border-slate-200 text-xs"
+            />
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={!precheckText.trim()}
+                onClick={async () => {
+                  const res = await apiFetch('/api/enterprise/legal/precheck', {
+                    method: 'POST',
+                    body: JSON.stringify({ text: precheckText }),
+                  });
+                  if (res.ok) setPrecheckRes(await res.json());
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold disabled:opacity-50"
+              >
+                Ejecutar Pre-Check (0 Tokens)
+              </button>
+              {precheckRes && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleRunAgent(
+                      `Analiza este contrato bajo leyes de República Dominicana (Semáforo previo: ${precheckRes.riskLevel}). Hallazgos 0-tokens: ${precheckRes.findings
+                        .map((f: any) => `[${f.severity}] ${f.item}`)
+                        .join('; ')}.\n\nTexto resumido:\n${precheckRes.compactText}`
+                    )
+                  }
+                  disabled={running}
+                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+                >
+                  Enviar Resumen a @legal ({precheckRes.charReductionPct}% comprimido)
+                </button>
+              )}
+            </div>
+            {precheckRes && (
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+                <div className="font-bold">
+                  Semáforo Previo:{' '}
+                  <span
+                    className={
+                      precheckRes.riskLevel === 'ROJO'
+                        ? 'text-rose-600'
+                        : precheckRes.riskLevel === 'AMARILLO'
+                          ? 'text-amber-600'
+                          : 'text-emerald-600'
+                    }
+                  >
+                    {precheckRes.riskLevel}
+                  </span>
+                </div>
+                {precheckRes.findings.map((f: any, idx: number) => (
+                  <div key={idx} className="text-[11px] text-slate-700">
+                    <strong>[{f.severity}]</strong> {f.item}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Radar de Vencimientos RD */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <CalendarClock className="w-4 h-4 text-rose-600" />
+              Radar de Vencimientos RD (Contratos, Igualas, ONAPI, Registro Mercantil)
+            </h3>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!dlTitle.trim() || !dlExpires) return;
+                const res = await apiFetch('/api/enterprise/legal/deadlines', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    title: dlTitle.trim(),
+                    counterparty: dlCounterparty.trim(),
+                    rnc: dlRnc.trim(),
+                    doc_type: dlType,
+                    expires_at: dlExpires,
+                  }),
+                });
+                if (res.ok) {
+                  setDlTitle('');
+                  setDlCounterparty('');
+                  setDlRnc('');
+                  await loadEnterpriseContext();
+                }
+              }}
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"
+            >
+              <input
+                type="text"
+                required
+                value={dlTitle}
+                onChange={(e) => setDlTitle(e.target.value)}
+                placeholder="Título (ej. Alquiler Local / Registro Mercantil)"
+                className="px-3 py-2 rounded-xl border border-slate-200"
+              />
+              <select
+                value={dlType}
+                onChange={(e) => setDlType(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-white"
+              >
+                <option value="Contrato">Contrato Comercial</option>
+                <option value="Iguala">Iguala / Servicios</option>
+                <option value="Alquiler">Alquiler Inmueble</option>
+                <option value="Registro Mercantil">Registro Mercantil (Cámara)</option>
+                <option value="ONAPI / Marca">ONAPI / Marca / ONDA</option>
+                <option value="DGII / Fiscal">DGII / Certificación</option>
+              </select>
+              <input
+                type="text"
+                value={dlCounterparty}
+                onChange={(e) => setDlCounterparty(e.target.value)}
+                placeholder="Contraparte / Institución"
+                className="px-3 py-2 rounded-xl border border-slate-200"
+              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={dlRnc}
+                  onChange={(e) => setDlRnc(e.target.value)}
+                  placeholder="RNC"
+                  className="w-28 px-2.5 py-2 rounded-xl border border-slate-200"
+                />
+                <input
+                  type="date"
+                  required
+                  value={dlExpires}
+                  onChange={(e) => setDlExpires(e.target.value)}
+                  className="flex-1 px-2.5 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <button
+                type="submit"
+                className="sm:col-span-2 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold"
+              >
+                Registrar Vencimiento (Monitoreo Semanal n8n)
+              </button>
+            </form>
+
+            <div className="space-y-2 max-h-48 overflow-y-auto">
+              {legalDeadlines.length === 0 ? (
+                <p className="text-xs text-slate-400">Sin vencimientos registrados todavía.</p>
+              ) : (
+                legalDeadlines.map((d) => (
+                  <div key={d.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
+                    <div>
+                      <div className="font-bold text-slate-900">
+                        {d.title} <span className="text-[10px] font-mono text-slate-500">({d.doc_type})</span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Vence: {d.expires_at} ·{' '}
+                        <strong className={d.days_remaining <= 30 ? 'text-rose-600' : 'text-emerald-700'}>
+                          {d.days_remaining < 0 ? `Vencido hace ${Math.abs(d.days_remaining)}d` : `Faltan ${d.days_remaining}d`}
+                        </strong>
+                        {d.counterparty ? ` · ${d.counterparty}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiFetch(`/api/enterprise/legal/deadlines/${d.id}`, { method: 'DELETE' });
+                        await loadEnterpriseContext();
+                      }}
+                      className="p-1.5 text-slate-400 hover:text-rose-600"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Related Services */}
       {relatedApps.length > 0 && (

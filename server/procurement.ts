@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { db } from './db.js';
 import { getDecryptedConnectionsByType } from './vault.js';
 import { generateHermesReply } from './crm.js';
+import { notifyN8nApprovalNeeded } from './enterprise.js';
 
 export interface ScrapedProduct {
   source: 'amazon' | 'aliexpress';
@@ -318,6 +319,12 @@ Analiza costo unitario + envío, precio sugerido de venta con ${margin}% de marg
       [JSON.stringify(items), reply, now, id]
     );
     db.persist();
+    notifyN8nApprovalNeeded({
+      event: 'procurement.pending_approval',
+      id,
+      title: `Cotización: ${req.product_query} (x${req.quantity})`,
+      summary: reply.slice(0, 600),
+    }).catch(() => {});
   } catch (err: any) {
     const now = new Date().toISOString();
     rawDb.run(

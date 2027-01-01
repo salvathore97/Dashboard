@@ -57,6 +57,10 @@ import {
   applyRepoSkillDefaults,
   buildCombinedAgentPrompt,
   exportAgentSkillMarkdown,
+  listLegalDeadlines,
+  createLegalDeadline,
+  deleteLegalDeadline,
+  runPreReviewChecklistRD,
 } from './server/enterprise.js';
 import {
   getCoolifyOverview,
@@ -1092,6 +1096,53 @@ app.get('/api/enterprise/skills/:profile/markdown', requireAuth, (req: Request, 
   res.json({ success: true, profile: req.params.profile, markdown });
 });
 
+// Legal RD: Radar de Vencimientos & Pre-Review Checklist 0-Tokens
+app.get('/api/enterprise/legal/deadlines', requireAuth, (req: Request, res: Response) => {
+  try {
+    const days = req.query.days ? Number(req.query.days) : undefined;
+    res.json({ success: true, deadlines: listLegalDeadlines(days) });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al cargar vencimientos legales' });
+  }
+});
+
+app.post('/api/enterprise/legal/deadlines', requireAuth, (req: Request, res: Response) => {
+  try {
+    const { title, counterparty, rnc, doc_type, expires_at, auto_renew, notice_days, notes } = req.body || {};
+    if (!title || !expires_at) {
+      res.status(400).json({ error: 'Título y fecha de vencimiento son obligatorios' });
+      return;
+    }
+    const created = createLegalDeadline({
+      title: String(title),
+      counterparty,
+      rnc,
+      doc_type,
+      expires_at: String(expires_at),
+      auto_renew: Boolean(auto_renew),
+      notice_days: notice_days ? Number(notice_days) : 30,
+      notes,
+    });
+    res.status(201).json({ success: true, deadline: created });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al registrar vencimiento legal' });
+  }
+});
+
+app.delete('/api/enterprise/legal/deadlines/:id', requireAuth, (req: Request, res: Response) => {
+  deleteLegalDeadline(req.params.id);
+  res.json({ success: true });
+});
+
+app.post('/api/enterprise/legal/precheck', requireAuth, (req: Request, res: Response) => {
+  const text = String(req.body?.text || '');
+  if (!text.trim()) {
+    res.status(400).json({ error: 'Pega el texto del contrato o NDA para analizar' });
+    return;
+  }
+  res.json({ success: true, ...runPreReviewChecklistRD(text) });
+});
+
 // ==================== AGENTS WORKFLOW & APPROVALS (HERMES + DESKRPG) ====================
 app.get('/api/agents/overview', requireAuth, async (_req: Request, res: Response) => {
   try {
@@ -1442,7 +1493,7 @@ const registerExternalRoutes = (prefix: string) => {
   });
 
   app.post(`${prefix}/procurement`, requireApiKey, (req: Request, res: Response) => {
-    const { product_query, quantity, target_budget, source, agent_profile } = req.body;
+    const { product_query, quantity, target_budget, source, agent_profile, idempresa } = req.body;
     if (!product_query) {
       res.status(400).json({ error: 'product_query requerido' });
       return;
@@ -1453,8 +1504,63 @@ const registerExternalRoutes = (prefix: string) => {
       target_budget,
       source,
       agent_profile: agent_profile || 'marcos',
+      idempresa: idempresa ? Number(idempresa) : 5,
     });
     res.status(201).json({ success: true, request: created });
+  });
+
+  app.post(`${prefix}/workflows`, requireApiKey, (req: Request, res: Response) => {
+    const { title, request_text, preset, custom_steps } = req.body || {};
+    if (!title || !request_text) {
+      res.status(400).json({ error: 'title y request_text requeridos' });
+      return;
+    }
+    const wf = createInterDeptWorkflow({
+      title: String(title),
+      request_text: String(request_text),
+      preset: preset ? String(preset) : 'sales_quote_50',
+      custom_steps: Array.isArray(custom_steps) ? custom_steps : undefined,
+    });
+    res.status(201).json({ success: true, workflow: wf });
+  });
+
+  app.post(`${prefix}/agents/tasks`, requireApiKey, (req: Request, res: Response) => {
+    const { title, agent_profile, target_program, prompt } = req.body || {};
+    if (!title || !prompt) {
+      res.status(400).json({ error: 'title y prompt requeridos' });
+      return;
+    }
+    const task = createAgentTask({
+      title: String(title),
+      agent_profile: String(agent_profile || 'default'),
+      target_program: String(target_program || ''),
+      prompt: String(prompt),
+    });
+    res.status(201).json({ success: true, task });
+  });
+
+  app.get(`${prefix}/legal/deadlines`, requireApiKey, (req: Request, res: Response) => {
+    const days = req.query.days ? Number(req.query.days) : 30;
+    const list = listLegalDeadlines(days);
+    res.json({ success: true, count: list.length, deadlines: list });
+  });
+
+  app.post(`${prefix}/legal/precheck`, requireApiKey, (req: Request, res: Response) => {
+    const text = String(req.body?.text || '');
+    res.json({ success: true, ...runPreReviewChecklistRD(text) });
+  });
+
+  app.get(`${prefix}/pending-approvals`, requireApiKey, (_req: Request, res: Response) => {
+    const workflows = listInterDeptWorkflows(20).filter((w) => w.status === 'awaiting_approval');
+    const tasks = listAgentTasks().filter((t) => t.status === 'pending_approval');
+    const procurement = listProcurementRequests().filter((p) => p.status === 'pending_approval');
+    res.json({
+      success: true,
+      total: workflows.length + tasks.length + procurement.length,
+      workflows: workflows.map((w) => ({ id: w.id, title: w.title, summary: w.final_proposal.slice(0, 300) })),
+      tasks: tasks.map((t) => ({ id: t.id, title: t.title, agent_profile: t.agent_profile })),
+      procurement: procurement.map((p) => ({ id: p.id, product_query: p.product_query, quantity: p.quantity })),
+    });
   });
 };
 

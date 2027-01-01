@@ -1190,6 +1190,12 @@ async function runWorkflowPipeline(id: string): Promise<void> {
     [finalProposal, doneAt, id]
   );
   db.persist();
+  notifyN8nApprovalNeeded({
+    event: 'workflow.awaiting_approval',
+    id,
+    title: wf.title,
+    summary: finalProposal.slice(0, 700),
+  }).catch(() => {});
 }
 
 export function decideInterDeptWorkflow(
@@ -1267,4 +1273,183 @@ export function createInterDeptDirectMessage(input: {
     status: 'working',
     created_at: now,
   };
+}
+
+// ==================== N8N APPROVAL WEBHOOK + LEGAL RD RADAR ====================
+export async function notifyN8nApprovalNeeded(payload: {
+  event: string;
+  id: string;
+  title: string;
+  summary: string;
+}): Promise<void> {
+  try {
+    const rawDb = db.getRawDb();
+    if (!rawDb) return;
+    const res = rawDb.exec(`SELECT base_url FROM connections_vault WHERE type = 'n8n' AND enabled = 1 LIMIT 1`);
+    const baseUrl = String(res[0]?.values[0]?.[0] || process.env.N8N_URL || '').replace(/\/+$/, '');
+    if (!baseUrl) return;
+
+    await fetch(`${baseUrl}/webhook/launchpad-approval`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(4500),
+      body: JSON.stringify({
+        ...payload,
+        dashboard_url: 'https://dashboard.salvathore.lat',
+        timestamp: new Date().toISOString(),
+      }),
+    }).catch(() => {});
+  } catch {
+    /* non-blocking */
+  }
+}
+
+export interface LegalDeadlineRecord {
+  id: string;
+  title: string;
+  counterparty: string;
+  rnc: string;
+  doc_type: string;
+  expires_at: string;
+  auto_renew: boolean;
+  notice_days: number;
+  notes: string;
+  status: string;
+  days_remaining: number;
+  created_at: string;
+}
+
+export function listLegalDeadlines(maxDaysRemaining?: number): LegalDeadlineRecord[] {
+  const rawDb = getDb();
+  const res = rawDb.exec(
+    `SELECT id, title, counterparty, rnc, doc_type, expires_at, auto_renew, notice_days, notes, status, created_at
+     FROM legal_deadlines ORDER BY expires_at ASC`
+  );
+  if (!res[0]) return [];
+  const todayMs = Date.now();
+  const items = res[0].values.map((row) => {
+    const obj: Record<string, any> = {};
+    res[0].columns.forEach((c, i) => { obj[c] = row[i]; });
+    const expMs = new Date(String(obj.expires_at)).getTime();
+    const daysRemaining = Number.isFinite(expMs) ? Math.ceil((expMs - todayMs) / 86_400_000) : 999;
+    let computedStatus = String(obj.status || 'vigente');
+    if (daysRemaining < 0) computedStatus = 'vencido';
+    else if (daysRemaining <= Number(obj.notice_days || 30)) computedStatus = 'por_vencer';
+    return {
+      id: String(obj.id),
+      title: String(obj.title),
+      counterparty: String(obj.counterparty || ''),
+      rnc: String(obj.rnc || ''),
+      doc_type: String(obj.doc_type || 'Contrato'),
+      expires_at: String(obj.expires_at),
+      auto_renew: Boolean(obj.auto_renew),
+      notice_days: Number(obj.notice_days || 30),
+      notes: String(obj.notes || ''),
+      status: computedStatus,
+      days_remaining: daysRemaining,
+      created_at: String(obj.created_at),
+    };
+  });
+  if (maxDaysRemaining !== undefined && Number.isFinite(maxDaysRemaining)) {
+    return items.filter((d) => d.days_remaining <= maxDaysRemaining);
+  }
+  return items;
+}
+
+export function createLegalDeadline(input: {
+  title: string;
+  counterparty?: string;
+  rnc?: string;
+  doc_type?: string;
+  expires_at: string;
+  auto_renew?: boolean;
+  notice_days?: number;
+  notes?: string;
+}): LegalDeadlineRecord {
+  const rawDb = getDb();
+  const id = `leg_${crypto.randomUUID().slice(0, 8)}`;
+  const now = new Date().toISOString();
+  rawDb.run(
+    `INSERT INTO legal_deadlines (id, title, counterparty, rnc, doc_type, expires_at, auto_renew, notice_days, notes, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'vigente', ?)`,
+    [
+      id,
+      input.title.trim(),
+      String(input.counterparty || '').trim(),
+      String(input.rnc || '').trim(),
+      String(input.doc_type || 'Contrato').trim(),
+      input.expires_at,
+      input.auto_renew ? 1 : 0,
+      Math.max(1, Number(input.notice_days || 30)),
+      String(input.notes || '').trim(),
+      now,
+    ]
+  );
+  db.persist();
+  db.logAudit('LEGAL_DEADLINE_CREATED', `${input.title} (vence ${input.expires_at})`);
+  return listLegalDeadlines().find((d) => d.id === id)!;
+}
+
+export function deleteLegalDeadline(id: string): void {
+  const rawDb = getDb();
+  rawDb.run(`DELETE FROM legal_deadlines WHERE id = ?`, [id]);
+  db.persist();
+}
+
+/**
+ * Extractor previo 0-tokens para contratos/NDA bajo legislación de República Dominicana.
+ * Detecta campos faltantes y banderas rojas sin consumir LLM antes de escalar a @legal.
+ */
+export function runPreReviewChecklistRD(rawText: string): {
+  riskLevel: 'VERDE' | 'AMARILLO' | 'ROJO';
+  findings: Array<{ severity: 'ROJO' | 'AMARILLO' | 'OK'; item: string }>;
+  compactText: string;
+  charReductionPct: number;
+} {
+  const text = String(rawText || '').trim();
+  const findings: Array<{ severity: 'ROJO' | 'AMARILLO' | 'OK'; item: string }> = [];
+
+  const hasBlanks = /(\[\s*(monto|fecha|rnc|nombre|cantidad|tbd)[^\]]*\]|_{3,}|\bTBD\b|\$[Xx]+)/i.test(text);
+  if (hasBlanks) {
+    findings.push({ severity: 'ROJO', item: 'Campos en blanco / TBD / guiones bajos detectados en el documento.' });
+  }
+
+  const hasRnc = /\b(\d{1}-\d{2}-\d{5}-\d{1}|\d{3}-\d{7}-\d{1}|\bRNC\b|\bC[ée]dula\b)/i.test(text);
+  findings.push(
+    hasRnc
+      ? { severity: 'OK', item: 'Identificación RNC / Cédula presente en el texto.' }
+      : { severity: 'AMARILLO', item: 'Falta RNC o Cédula de las partes (requisito formal DGII / Registro Mercantil RD).' }
+  );
+
+  const hasRdJurisdiction = /(Rep[uú]blica Dominicana|Santo Domingo|Distrito Nacional|Ley 479-08|Ley 172-13|Ley 11-92|DGII)/i.test(text);
+  const hasForeignJurisdiction = /(Delaware|New York|Florida|California|London|ICC Paris|Madrid|Miami)/i.test(text);
+  if (hasForeignJurisdiction && !hasRdJurisdiction) {
+    findings.push({ severity: 'ROJO', item: 'Jurisdicción o ley aplicable extranjera detectada sin sometimiento a tribunales de República Dominicana.' });
+  } else if (!hasRdJurisdiction) {
+    findings.push({ severity: 'AMARILLO', item: 'No menciona explícitamente ley aplicable ni tribunales de República Dominicana.' });
+  } else {
+    findings.push({ severity: 'OK', item: 'Referencias a jurisdicción o normativa de República Dominicana detectadas.' });
+  }
+
+  if (/(indemnidad\s+ilimitada|responsabilidad\s+ilimitada|penalidad\s+autom[aá]tica|renovaci[oó]n\s+autom[aá]tica)/i.test(text)) {
+    findings.push({ severity: 'ROJO', item: 'Cláusula sensible detectada (responsabilidad ilimitada, indemnidad o renovación automática).' });
+  }
+
+  if (/(subordinaci[oó]n|horario\s+fijo|exclusividad\s+laboral)/i.test(text)) {
+    findings.push({ severity: 'AMARILLO', item: 'Posibles indicios de relación laboral bajo Código de Trabajo RD (Ley 16-92 / TSS).' });
+  }
+
+  const hasNcf = /(\bNCF\b|\be-CF\b|\bITBIS\b|\bB01\b|\bE31\b)/i.test(text);
+  if (!hasNcf && text.length > 250) {
+    findings.push({ severity: 'AMARILLO', item: 'No especifica comprobante fiscal DGII (NCF B01 / e-CF E31) ni desglose ITBIS 18%.' });
+  }
+
+  const hasRojo = findings.some((f) => f.severity === 'ROJO');
+  const hasAmarillo = findings.some((f) => f.severity === 'AMARILLO');
+  const riskLevel = hasRojo ? 'ROJO' : hasAmarillo ? 'AMARILLO' : 'VERDE';
+
+  const compactText = text.replace(/\s+/g, ' ').slice(0, 2200);
+  const charReductionPct = text.length > 0 ? Math.max(0, Math.round(((text.length - compactText.length) / text.length) * 100)) : 0;
+
+  return { riskLevel, findings, compactText, charReductionPct };
 }

@@ -380,6 +380,27 @@ export const migrations: Migration[] = [
       db.run(`DELETE FROM agent_skills WHERE profile IN ('marcos', 'rodrigo', 'daniel');`);
     },
   },
+  {
+    version: 15,
+    name: '015_create_legal_deadlines_table',
+    up: (db: SqlDatabase) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS legal_deadlines (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          counterparty TEXT DEFAULT '',
+          rnc TEXT DEFAULT '',
+          doc_type TEXT NOT NULL DEFAULT 'Contrato',
+          expires_at TEXT NOT NULL,
+          auto_renew INTEGER DEFAULT 0,
+          notice_days INTEGER DEFAULT 30,
+          notes TEXT DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'vigente',
+          created_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 /**
