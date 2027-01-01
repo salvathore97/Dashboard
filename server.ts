@@ -41,6 +41,7 @@ import {
   deleteProcurementRequest,
   fetchErpLowStockProducts,
 } from './server/procurement.js';
+import { getN8nOverview, toggleN8nWorkflow } from './server/n8n.js';
 import {
   getCoolifyOverview,
   getCoolifyAppDetailsByUrl,
@@ -796,6 +797,26 @@ app.post('/api/database/seed-demo', requireAuth, requireAdmin, (_req: Request, r
     });
   } catch (err: any) {
     res.status(500).json({ error: err?.message });
+  }
+});
+
+// ==================== N8N WORKFLOWS & AUTOMATIONS ====================
+app.get('/api/n8n/overview', requireAuth, async (_req: Request, res: Response) => {
+  try {
+    const overview = await getN8nOverview();
+    res.json({ success: true, ...overview });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al consultar n8n' });
+  }
+});
+
+app.post('/api/n8n/workflows/:id/toggle', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const active = Boolean(req.body?.active);
+    const result = await toggleN8nWorkflow(req.params.id, active, req.authUser?.username || 'admin');
+    res.json({ success: true, workflow: result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al cambiar estado del workflow' });
   }
 });
 

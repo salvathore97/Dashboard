@@ -50,6 +50,7 @@ import { AgentsView } from './components/views/AgentsView';
 import { ProcurementView } from './components/views/ProcurementView';
 import { AppLauncherView } from './components/views/AppLauncherView';
 import { DepartmentView } from './components/views/DepartmentView';
+import { N8nView } from './components/views/N8nView';
 import { AddServiceModal } from './components/AddServiceModal';
 import { FolderModal } from './components/FolderModal';
 import { ProgramDetailModal } from './components/ProgramDetailModal';
@@ -449,6 +450,7 @@ export default function App() {
                 {currentTab === 'launchpad' && '🚀 Mis Programas'}
                 {currentTab === 'agents' && '🤖 Agentes & Aprobaciones'}
                 {currentTab === 'procurement' && '🛒 Compras & ERP'}
+                {currentTab === 'n8n' && '🔁 Automatizaciones n8n'}
                 {currentTab === 'crm' && '💬 CRM Chatwoot'}
                 {currentTab === 'dept_sales' && '📈 Ventas'}
                 {currentTab === 'dept_admin' && '🏦 Administración & CFO'}
@@ -891,6 +893,9 @@ export default function App() {
 
           {/* TAB: PROCUREMENT & ERP */}
           {currentTab === 'procurement' && <ProcurementView />}
+
+          {/* TAB: N8N WORKFLOWS */}
+          {currentTab === 'n8n' && <N8nView />}
 
           {/* TABS: COMPANY DEPARTMENTS */}
           {(currentTab === 'dept_sales' ||

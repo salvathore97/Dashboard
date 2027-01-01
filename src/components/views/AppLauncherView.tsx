@@ -16,6 +16,7 @@ import {
   Bot,
   Settings,
   ExternalLink,
+  Workflow,
 } from 'lucide-react';
 import { SidebarTab, SystemStats } from '../../types';
 
@@ -115,6 +116,15 @@ export const AppLauncherView: React.FC<AppLauncherViewProps> = ({ stats, onSelec
       tab: 'dept_marketing',
     },
     // Sistemas & DevOps
+    {
+      id: 'n8n',
+      label: 'Automatizaciones n8n',
+      subtitle: 'Workflows & Webhooks',
+      group: 'sistemas',
+      icon: Workflow,
+      gradient: 'from-rose-500 to-red-600',
+      tab: 'n8n',
+    },
     {
       id: 'coolify',
       label: 'Capacidad Coolify',

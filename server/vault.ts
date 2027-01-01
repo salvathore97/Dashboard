@@ -13,6 +13,7 @@ export type ConnectionType =
   | 'chatwoot'
   | 'apify'
   | 'erp_insforge'
+  | 'n8n'
   | 'custom';
 
 export interface SafeConnectionItem {
@@ -340,6 +341,18 @@ export async function testVaultConnection(id: string): Promise<{ ok: boolean; st
       if (ok) {
         const list: any = await res.json().catch(() => []);
         detail = `ERP InsForge OK (${Array.isArray(list) ? list[0]?.nombre || 'Conectado' : 'Conectado'})`;
+      } else {
+        detail = `HTTP ${res.status}`;
+      }
+    } else if (conn.type === 'n8n') {
+      const res = await fetch(`${conn.base_url}/api/v1/workflows?limit=5`, {
+        headers: { 'X-N8N-API-KEY': conn.secret },
+        signal: controller.signal,
+      });
+      ok = res.ok;
+      if (ok) {
+        const d: any = await res.json().catch(() => ({}));
+        detail = `n8n OK (${Array.isArray(d?.data) ? d.data.length : 0} workflows)`;
       } else {
         detail = `HTTP ${res.status}`;
       }

@@ -135,6 +135,7 @@ export type SidebarTab =
   | 'launchpad'
   | 'agents'
   | 'procurement'
+  | 'n8n'
   | 'crm'
   | 'dept_sales'
   | 'dept_admin'

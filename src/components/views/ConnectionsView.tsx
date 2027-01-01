@@ -39,6 +39,7 @@ const CONNECTION_TYPES = [
   { id: 'chatwoot', label: 'Chatwoot CRM', defaultUrl: 'https://chatwoot.salvathore.lat', defaultModel: '1' },
   { id: 'apify', label: 'Apify (Amazon / AliExpress)', defaultUrl: 'https://api.apify.com', defaultModel: 'junglee~free-amazon-product-scraper|epctex~aliexpress-scraper' },
   { id: 'erp_insforge', label: 'ERP Facturación (InsForge)', defaultUrl: 'https://bdai.salvathore.lat', defaultModel: '1' },
+  { id: 'n8n', label: 'n8n Automatizaciones', defaultUrl: 'https://n8n.salvathore.lat', defaultModel: '' },
   { id: 'coolify', label: 'Servidor Coolify', defaultUrl: 'https://coolify2.salvathore.lat', defaultModel: '' },
   { id: 'custom', label: 'API / Servicio Personalizado', defaultUrl: '', defaultModel: '' },
 ];
