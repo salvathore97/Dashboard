@@ -449,13 +449,15 @@ export default function App() {
                 {currentTab === 'home' && '🏢 Salvathore Group // Módulos'}
                 {currentTab === 'launchpad' && '🚀 Mis Programas'}
                 {currentTab === 'agents' && '🤖 Agentes & Aprobaciones'}
-                {currentTab === 'procurement' && '🛒 Compras & ERP'}
+                {currentTab === 'procurement' && '🛒 01. Compras & ERP'}
                 {currentTab === 'n8n' && '🔁 Automatizaciones n8n'}
                 {currentTab === 'crm' && '💬 CRM Chatwoot'}
-                {currentTab === 'dept_sales' && '📈 Ventas'}
-                {currentTab === 'dept_admin' && '🏦 Administración & CFO'}
-                {currentTab === 'dept_commercial' && '💼 Comercial'}
-                {currentTab === 'dept_marketing' && '📣 Marketing & Blog'}
+                {currentTab === 'dept_sales' && '📈 02. Ventas'}
+                {currentTab === 'dept_commercial' && '📣 03. Comercial y Marketing'}
+                {currentTab === 'dept_marketing' && '📣 03. Comercial y Marketing'}
+                {currentTab === 'dept_systems' && '⚙️ 04. Sistemas'}
+                {currentTab === 'dept_admin' && '🏦 05. Administración & CFO'}
+                {currentTab === 'dept_legal' && '⚖️ 06. Legal'}
                 {currentTab === 'coolify' && '🖥️ Capacidad Coolify'}
                 {currentTab === 'connections' && '🔐 Bóveda & Conexiones'}
                 {currentTab === 'analytics' && '📊 Métricas & Uptime'}
@@ -901,7 +903,9 @@ export default function App() {
           {(currentTab === 'dept_sales' ||
             currentTab === 'dept_admin' ||
             currentTab === 'dept_commercial' ||
-            currentTab === 'dept_marketing') && (
+            currentTab === 'dept_marketing' ||
+            currentTab === 'dept_systems' ||
+            currentTab === 'dept_legal') && (
             <DepartmentView
               department={currentTab}
               services={services}

@@ -293,6 +293,58 @@ export const migrations: Migration[] = [
       db.run(`CREATE INDEX IF NOT EXISTS idx_price_history_query_key ON price_history(query_key);`);
     },
   },
+  {
+    version: 11,
+    name: '011_create_enterprise_departments_and_a2a_workflows',
+    up: (db: SqlDatabase) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS department_policies (
+          id TEXT PRIMARY KEY,
+          code TEXT NOT NULL,
+          name TEXT NOT NULL,
+          autonomy_level TEXT NOT NULL DEFAULT 'supervisado',
+          perm_erp TEXT NOT NULL DEFAULT 'No',
+          perm_crm TEXT NOT NULL DEFAULT 'No',
+          perm_email TEXT NOT NULL DEFAULT 'Sí',
+          perm_infra TEXT NOT NULL DEFAULT 'No',
+          agents_json TEXT NOT NULL DEFAULT '[]',
+          system_prompt TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL
+        );
+      `);
+
+      db.run(`
+        CREATE TABLE IF NOT EXISTS inter_dept_workflows (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          request_text TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'running',
+          current_step_idx INTEGER DEFAULT 0,
+          steps_json TEXT NOT NULL DEFAULT '[]',
+          final_proposal TEXT DEFAULT '',
+          approved_by TEXT DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+
+      db.run(`
+        CREATE TABLE IF NOT EXISTS inter_dept_messages (
+          id TEXT PRIMARY KEY,
+          workflow_id TEXT DEFAULT '',
+          from_dept TEXT NOT NULL,
+          from_agent TEXT NOT NULL,
+          to_dept TEXT NOT NULL,
+          to_agent TEXT NOT NULL,
+          message TEXT NOT NULL,
+          response TEXT DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'working',
+          created_at TEXT NOT NULL
+        );
+      `);
+      db.run(`CREATE INDEX IF NOT EXISTS idx_inter_dept_msg_wf ON inter_dept_messages(workflow_id);`);
+    },
+  },
 ];
 
 /**

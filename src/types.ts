@@ -141,6 +141,8 @@ export type SidebarTab =
   | 'dept_admin'
   | 'dept_commercial'
   | 'dept_marketing'
+  | 'dept_systems'
+  | 'dept_legal'
   | 'coolify'
   | 'connections'
   | 'analytics'

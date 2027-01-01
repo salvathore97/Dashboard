@@ -43,6 +43,17 @@ import {
 } from './server/procurement.js';
 import { getN8nOverview, toggleN8nWorkflow } from './server/n8n.js';
 import {
+  listDepartmentPolicies,
+  updateDepartmentPolicy,
+  getEnterpriseAgentStatuses,
+  listInterDeptWorkflows,
+  createInterDeptWorkflow,
+  decideInterDeptWorkflow,
+  deleteInterDeptWorkflow,
+  listInterDeptMessages,
+  createInterDeptDirectMessage,
+} from './server/enterprise.js';
+import {
   getCoolifyOverview,
   getCoolifyAppDetailsByUrl,
   getLocalHostTelemetry,
@@ -891,6 +902,133 @@ app.post('/api/procurement/requests/:id/reject', requireAuth, async (req: Authen
 app.delete('/api/procurement/requests/:id', requireAuth, (req: Request, res: Response) => {
   deleteProcurementRequest(req.params.id);
   res.json({ success: true });
+});
+
+// ==================== ENTERPRISE DEPARTMENTS, PERMISSIONS & A2A WORKFLOWS ====================
+app.get('/api/enterprise/departments', requireAuth, (_req: Request, res: Response) => {
+  try {
+    res.json({ success: true, departments: listDepartmentPolicies() });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al cargar departamentos' });
+  }
+});
+
+app.put('/api/enterprise/departments/:id', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const updated = updateDepartmentPolicy(
+      req.params.id,
+      {
+        autonomy_level: req.body?.autonomy_level,
+        perm_erp: req.body?.perm_erp,
+        perm_crm: req.body?.perm_crm,
+        perm_email: req.body?.perm_email,
+        perm_infra: req.body?.perm_infra,
+        system_prompt: req.body?.system_prompt,
+      },
+      req.authUser?.username || 'admin'
+    );
+    if (!updated) {
+      res.status(404).json({ error: 'Departamento no encontrado' });
+      return;
+    }
+    res.json({ success: true, department: updated });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al actualizar política del departamento' });
+  }
+});
+
+app.get('/api/enterprise/agents-status', requireAuth, async (_req: Request, res: Response) => {
+  try {
+    const [agents, departments] = await Promise.all([
+      getEnterpriseAgentStatuses(),
+      Promise.resolve(listDepartmentPolicies()),
+    ]);
+    res.json({ success: true, agents, departments });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al consultar estado de agentes' });
+  }
+});
+
+app.get('/api/enterprise/workflows', requireAuth, (_req: Request, res: Response) => {
+  try {
+    res.json({
+      success: true,
+      workflows: listInterDeptWorkflows(),
+      messages: listInterDeptMessages(),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al listar flujos inter-departamentales' });
+  }
+});
+
+app.post('/api/enterprise/workflows', requireAuth, (req: Request, res: Response) => {
+  try {
+    const { title, request_text, preset, custom_steps } = req.body || {};
+    if (!title || !String(title).trim() || !request_text || !String(request_text).trim()) {
+      res.status(400).json({ error: 'Título y descripción de la solicitud son obligatorios' });
+      return;
+    }
+    const workflow = createInterDeptWorkflow({
+      title: String(title),
+      request_text: String(request_text),
+      preset: preset ? String(preset) : 'sales_quote_50',
+      custom_steps: Array.isArray(custom_steps) ? custom_steps : undefined,
+    });
+    res.status(201).json({ success: true, workflow });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al iniciar flujo inter-departamental' });
+  }
+});
+
+app.post('/api/enterprise/workflows/:id/approve', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const updated = decideInterDeptWorkflow(req.params.id, 'approved', req.authUser?.username || 'admin');
+  if (!updated) {
+    res.status(404).json({ error: 'Flujo no encontrado' });
+    return;
+  }
+  res.json({ success: true, workflow: updated });
+});
+
+app.post('/api/enterprise/workflows/:id/reject', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const updated = decideInterDeptWorkflow(req.params.id, 'rejected', req.authUser?.username || 'admin');
+  if (!updated) {
+    res.status(404).json({ error: 'Flujo no encontrado' });
+    return;
+  }
+  res.json({ success: true, workflow: updated });
+});
+
+app.delete('/api/enterprise/workflows/:id', requireAuth, (req: Request, res: Response) => {
+  deleteInterDeptWorkflow(req.params.id);
+  res.json({ success: true });
+});
+
+app.get('/api/enterprise/messages', requireAuth, (_req: Request, res: Response) => {
+  try {
+    res.json({ success: true, messages: listInterDeptMessages() });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al listar mensajes A2A' });
+  }
+});
+
+app.post('/api/enterprise/messages', requireAuth, (req: Request, res: Response) => {
+  try {
+    const { from_dept, from_agent, to_dept, to_agent, message } = req.body || {};
+    if (!from_dept || !to_dept || !message || !String(message).trim()) {
+      res.status(400).json({ error: 'Oficina origen, destino y mensaje son obligatorios' });
+      return;
+    }
+    const created = createInterDeptDirectMessage({
+      from_dept: String(from_dept),
+      from_agent: String(from_agent || 'coordinador'),
+      to_dept: String(to_dept),
+      to_agent: String(to_agent || 'default'),
+      message: String(message).trim(),
+    });
+    res.status(201).json({ success: true, message: created });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al enviar mensaje entre oficinas' });
+  }
 });
 
 // ==================== AGENTS WORKFLOW & APPROVALS (HERMES + DESKRPG) ====================
