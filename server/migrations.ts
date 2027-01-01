@@ -223,6 +223,29 @@ export const migrations: Migration[] = [
       db.run(`CREATE INDEX IF NOT EXISTS idx_agent_tasks_status ON agent_tasks(status);`);
     },
   },
+  {
+    version: 8,
+    name: '008_create_procurement_requests',
+    up: (db: SqlDatabase) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS procurement_requests (
+          id TEXT PRIMARY KEY,
+          product_query TEXT NOT NULL,
+          quantity INTEGER DEFAULT 1,
+          target_budget REAL DEFAULT 0,
+          source TEXT NOT NULL DEFAULT 'both',
+          agent_profile TEXT NOT NULL DEFAULT 'marcos',
+          status TEXT NOT NULL DEFAULT 'searching',
+          results_json TEXT DEFAULT '[]',
+          agent_recommendation TEXT DEFAULT '',
+          approved_by TEXT DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      db.run(`CREATE INDEX IF NOT EXISTS idx_procurement_status ON procurement_requests(status);`);
+    },
+  },
 ];
 
 /**

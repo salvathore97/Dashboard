@@ -11,6 +11,8 @@ export type ConnectionType =
   | 'gemini'
   | 'coolify'
   | 'chatwoot'
+  | 'apify'
+  | 'erp_insforge'
   | 'custom';
 
 export interface SafeConnectionItem {
@@ -302,6 +304,27 @@ export async function testVaultConnection(id: string): Promise<{ ok: boolean; st
       } else {
         detail = `HTTP ${res.status}`;
       }
+    } else if (conn.type === 'apify') {
+      const res = await fetch(`https://api.apify.com/v2/users/me?token=${encodeURIComponent(conn.secret)}`, {
+        signal: controller.signal,
+      });
+      ok = res.ok;
+      if (ok) {
+        const u: any = await res.json().catch(() => ({}));
+        detail = `Apify OK (${u?.data?.username || 'Conectado'})`;
+      } else {
+        detail = `HTTP ${res.status}`;
+      }
+    } else if (conn.type === 'erp_insforge') {
+      const res = await fetch(`${conn.base_url}/rest/v1/`, {
+        headers: {
+          apikey: conn.secret,
+          Authorization: `Bearer ${conn.secret}`,
+        },
+        signal: controller.signal,
+      });
+      ok = res.ok || res.status === 200 || res.status === 404;
+      detail = ok ? 'ERP InsForge conectado' : `HTTP ${res.status}`;
     } else {
       const headers: Record<string, string> = {};
       if (conn.secret) headers['Authorization'] = `Bearer ${conn.secret}`;

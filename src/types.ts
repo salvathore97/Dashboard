@@ -133,6 +133,7 @@ export interface InspectorResult {
 export type SidebarTab =
   | 'launchpad'
   | 'agents'
+  | 'procurement'
   | 'crm'
   | 'coolify'
   | 'connections'

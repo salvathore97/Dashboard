@@ -16,6 +16,7 @@ import {
   KeyRound,
   MessageSquare,
   Users,
+  ShoppingCart,
 } from 'lucide-react';
 import { SidebarTab, UserSession, SystemStats } from '../types';
 
@@ -49,6 +50,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Agentes & Flujos',
       icon: Users,
       description: 'Hermes + DeskRPG Aprobaciones',
+    },
+    {
+      id: 'procurement' as SidebarTab,
+      label: 'Compras & ERP',
+      icon: ShoppingCart,
+      description: 'Amazon, AliExpress (Apify) + Fact OS',
     },
     {
       id: 'crm' as SidebarTab,

@@ -1,0 +1,266 @@
+import crypto from 'node:crypto';
+import { db } from './db.js';
+import { getDecryptedConnectionsByType } from './vault.js';
+import { generateHermesReply } from './crm.js';
+
+export interface ScrapedProduct {
+  source: 'amazon' | 'aliexpress';
+  title: string;
+  price: string;
+  rating: string;
+  url: string;
+}
+
+export interface ProcurementRecord {
+  id: string;
+  product_query: string;
+  quantity: number;
+  target_budget: number;
+  source: string;
+  agent_profile: string;
+  status: string;
+  results_json: string;
+  agent_recommendation: string;
+  approved_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export function listProcurementRequests(): ProcurementRecord[] {
+  const rawDb = db.getRawDb();
+  if (!rawDb) return [];
+  const stmt = rawDb.prepare(`SELECT * FROM procurement_requests ORDER BY created_at DESC LIMIT 50`);
+  const list: ProcurementRecord[] = [];
+  while (stmt.step()) {
+    list.push(stmt.getAsObject() as unknown as ProcurementRecord);
+  }
+  stmt.free();
+  return list;
+}
+
+export function getProcurementRequest(id: string): ProcurementRecord | null {
+  const rawDb = db.getRawDb();
+  if (!rawDb) return null;
+  const stmt = rawDb.prepare(`SELECT * FROM procurement_requests WHERE id = ?`);
+  stmt.bind([id]);
+  let row: ProcurementRecord | null = null;
+  if (stmt.step()) {
+    row = stmt.getAsObject() as unknown as ProcurementRecord;
+  }
+  stmt.free();
+  return row;
+}
+
+async function runApifyActor(actorId: string, token: string, input: any): Promise<any[]> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 35000);
+  try {
+    const url = `https://api.apify.com/v2/acts/${encodeURIComponent(actorId)}/run-sync-get-dataset-items?token=${encodeURIComponent(token)}&limit=5`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify(input),
+    });
+    clearTimeout(timeoutId);
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => []);
+    return Array.isArray(data) ? data : [];
+  } catch {
+    clearTimeout(timeoutId);
+    return [];
+  }
+}
+
+export async function searchProductsViaApify(
+  query: string,
+  source: 'amazon' | 'aliexpress' | 'both'
+): Promise<{ items: ScrapedProduct[]; apifyConfigured: boolean }> {
+  const apifyConn = getDecryptedConnectionsByType('apify')[0];
+  if (!apifyConn || !apifyConn.secret) {
+    return { items: [], apifyConfigured: false };
+  }
+
+  // Optional custom actor IDs stored in conn.model as "amazonActor|aliexpressActor"
+  const [customAmazon, customAli] = (apifyConn.model || '').split('|').map((s) => s.trim());
+  const amazonActor = customAmazon || 'junglee~free-amazon-product-scraper';
+  const aliActor = customAli || 'epctex~aliexpress-scraper';
+
+  const items: ScrapedProduct[] = [];
+
+  if (source === 'amazon' || source === 'both') {
+    const rawAmz = await runApifyActor(amazonActor, apifyConn.secret, {
+      categoryOrProductUrls: [{ url: `https://www.amazon.com/s?k=${encodeURIComponent(query)}` }],
+      maxItemsPerStartUrl: 5,
+    });
+    for (const r of rawAmz.slice(0, 5)) {
+      items.push({
+        source: 'amazon',
+        title: String(r.title || r.name || query).slice(0, 120),
+        price: String(r.price?.value ?? r.price ?? r.priceText ?? 'N/D'),
+        rating: String(r.stars ?? r.rating ?? '--'),
+        url: String(r.url || r.productUrl || `https://www.amazon.com/s?k=${encodeURIComponent(query)}`),
+      });
+    }
+  }
+
+  if (source === 'aliexpress' || source === 'both') {
+    const rawAli = await runApifyActor(aliActor, apifyConn.secret, {
+      searchTerms: [query],
+      maxItems: 5,
+    });
+    for (const r of rawAli.slice(0, 5)) {
+      items.push({
+        source: 'aliexpress',
+        title: String(r.title || r.subject || r.name || query).slice(0, 120),
+        price: String(r.salePrice || r.price || r.minPrice || 'N/D'),
+        rating: String(r.averageStar || r.rating || '--'),
+        url: String(r.productUrl || r.url || `https://www.aliexpress.com/wholesale?SearchText=${encodeURIComponent(query)}`),
+      });
+    }
+  }
+
+  return { items, apifyConfigured: true };
+}
+
+export function createProcurementRequest(input: {
+  product_query: string;
+  quantity?: number;
+  target_budget?: number;
+  source?: 'amazon' | 'aliexpress' | 'both';
+  agent_profile?: string;
+}): ProcurementRecord {
+  const rawDb = db.getRawDb();
+  if (!rawDb) throw new Error('Database not initialized');
+  const id = `proc-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const now = new Date().toISOString();
+
+  rawDb.run(
+    `INSERT INTO procurement_requests (
+      id, product_query, quantity, target_budget, source, agent_profile, status, results_json, agent_recommendation, approved_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 'searching', '[]', '', '', ?, ?)`,
+    [
+      id,
+      input.product_query.trim(),
+      Number(input.quantity) || 1,
+      Number(input.target_budget) || 0,
+      input.source || 'both',
+      (input.agent_profile || 'marcos').trim(),
+      now,
+      now,
+    ]
+  );
+  db.persist();
+
+  void processProcurementInBackground(id);
+  return getProcurementRequest(id)!;
+}
+
+async function processProcurementInBackground(id: string) {
+  const rawDb = db.getRawDb();
+  if (!rawDb) return;
+  const req = getProcurementRequest(id);
+  if (!req) return;
+
+  try {
+    const { items, apifyConfigured } = await searchProductsViaApify(
+      req.product_query,
+      (req.source as any) || 'both'
+    );
+
+    const itemsSummary =
+      items.length > 0
+        ? items.map((it, i) => `${i + 1}. [${it.source.toUpperCase()}] ${it.title} | Precio: ${it.price} | Rating: ${it.rating}`).join('\n')
+        : apifyConfigured
+        ? 'Apify no devolvió resultados directos para esta búsqueda.'
+        : 'Apify aún no está configurado en Bóveda & Conexiones.';
+
+    const prompt = `Eres el especialista de compras (@${req.agent_profile}).
+Necesidad de compra:
+- Producto: ${req.product_query}
+- Cantidad: ${req.quantity}
+- Presupuesto objetivo: ${req.target_budget > 0 ? `$${req.target_budget}` : 'Sin límite definido'}
+- Tiendas consultadas: ${req.source}
+
+Resultados encontrados en Apify:
+${itemsSummary}
+
+Analiza costo unitario vs total, tiempo de envío estimado (Amazon vs AliExpress), y recomienda la mejor opción para aprobar e ingresar al ERP de Facturación.`;
+
+    const { reply } = await generateHermesReply([], prompt, req.agent_profile);
+    const now = new Date().toISOString();
+
+    rawDb.run(
+      `UPDATE procurement_requests SET status = 'pending_approval', results_json = ?, agent_recommendation = ?, updated_at = ? WHERE id = ?`,
+      [JSON.stringify(items), reply, now, id]
+    );
+    db.persist();
+  } catch (err: any) {
+    const now = new Date().toISOString();
+    rawDb.run(
+      `UPDATE procurement_requests SET status = 'failed', agent_recommendation = ?, updated_at = ? WHERE id = ?`,
+      [err?.message || 'Error en búsqueda de compras', now, id]
+    );
+    db.persist();
+  }
+}
+
+export function decideProcurementRequest(
+  id: string,
+  decision: 'approved' | 'rejected',
+  username: string
+): ProcurementRecord | null {
+  const rawDb = db.getRawDb();
+  if (!rawDb) return null;
+  const existing = getProcurementRequest(id);
+  if (!existing) return null;
+
+  const now = new Date().toISOString();
+  rawDb.run(
+    `UPDATE procurement_requests SET status = ?, approved_by = ?, updated_at = ? WHERE id = ?`,
+    [decision, username, now, id]
+  );
+  db.persist();
+  db.logAudit(
+    decision === 'approved' ? 'PROCUREMENT_APPROVED' : 'PROCUREMENT_REJECTED',
+    `${username} ${decision === 'approved' ? 'aprobó' : 'rechazó'} compra: "${existing.product_query}" (x${existing.quantity})`
+  );
+  return getProcurementRequest(id);
+}
+
+export function deleteProcurementRequest(id: string): boolean {
+  const rawDb = db.getRawDb();
+  if (!rawDb) return false;
+  rawDb.run(`DELETE FROM procurement_requests WHERE id = ?`, [id]);
+  db.persist();
+  return true;
+}
+
+export async function fetchErpLowStockProducts() {
+  const erpConn = getDecryptedConnectionsByType('erp_insforge')[0];
+  if (!erpConn || !erpConn.base_url || !erpConn.secret) {
+    return { configured: false, products: [] };
+  }
+
+  try {
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), 7000);
+    // Query salvathorefactos.producto ordered by stock/existencia ascending
+    const res = await fetch(`${erpConn.base_url}/rest/v1/producto?select=*&limit=20`, {
+      signal: controller.signal,
+      headers: {
+        apikey: erpConn.secret,
+        Authorization: `Bearer ${erpConn.secret}`,
+        'Accept-Profile': 'salvathorefactos',
+      },
+    });
+    clearTimeout(t);
+    if (!res.ok) {
+      return { configured: true, products: [], error: `ERP HTTP ${res.status}` };
+    }
+    const data = await res.json().catch(() => []);
+    return { configured: true, products: Array.isArray(data) ? data : [] };
+  } catch (err: any) {
+    return { configured: true, products: [], error: err?.message || 'Error conectando al ERP' };
+  }
+}

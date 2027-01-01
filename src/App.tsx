@@ -28,6 +28,7 @@ import {
   Users,
   MessageSquare,
   Server,
+  ShoppingCart,
 } from 'lucide-react';
 import { ServiceItem, FolderItem, CategoryItem, SystemStats, UserSession, SidebarTab } from './types';
 import { apiFetch, getStoredSession, setStoredSession, clearStoredSession } from './utils/api';
@@ -45,6 +46,7 @@ import { CoolifyView } from './components/views/CoolifyView';
 import { ConnectionsView } from './components/views/ConnectionsView';
 import { CrmView } from './components/views/CrmView';
 import { AgentsView } from './components/views/AgentsView';
+import { ProcurementView } from './components/views/ProcurementView';
 import { AddServiceModal } from './components/AddServiceModal';
 import { FolderModal } from './components/FolderModal';
 import { ProgramDetailModal } from './components/ProgramDetailModal';
@@ -474,6 +476,7 @@ export default function App() {
               <span className="font-extrabold text-sm text-slate-900 uppercase font-mono tracking-wider">
                 {currentTab === 'launchpad' && '🚀 Mis Programas'}
                 {currentTab === 'agents' && '🤖 Agentes & Aprobaciones'}
+                {currentTab === 'procurement' && '🛒 Compras & ERP'}
                 {currentTab === 'crm' && '💬 CRM Chatwoot'}
                 {currentTab === 'coolify' && '🖥️ Capacidad Coolify'}
                 {currentTab === 'connections' && '🔐 Bóveda & Conexiones'}
@@ -895,6 +898,9 @@ export default function App() {
           {/* TAB: AGENTS & APPROVALS */}
           {currentTab === 'agents' && <AgentsView services={services} />}
 
+          {/* TAB: PROCUREMENT & ERP */}
+          {currentTab === 'procurement' && <ProcurementView />}
+
           {/* TAB: CRM CHATWOOT */}
           {currentTab === 'crm' && <CrmView />}
 
@@ -1001,9 +1007,9 @@ export default function App() {
         {[
           { id: 'launchpad' as SidebarTab, label: 'Programas', icon: Rocket },
           { id: 'agents' as SidebarTab, label: 'Agentes', icon: Users },
+          { id: 'procurement' as SidebarTab, label: 'Compras', icon: ShoppingCart },
           { id: 'crm' as SidebarTab, label: 'CRM', icon: MessageSquare },
           { id: 'coolify' as SidebarTab, label: 'Coolify', icon: Server },
-          { id: 'ai_hub' as SidebarTab, label: 'IA', icon: Bot },
         ].map((item) => {
           const Icon = item.icon;
           const active = currentTab === item.id;
