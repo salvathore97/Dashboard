@@ -13,6 +13,7 @@ export type ConnectionType =
   | 'chatwoot'
   | 'apify'
   | 'erp_insforge'
+  | 'erp_company_api'
   | 'n8n'
   | 'custom';
 
@@ -341,6 +342,22 @@ export async function testVaultConnection(id: string): Promise<{ ok: boolean; st
       if (ok) {
         const list: any = await res.json().catch(() => []);
         detail = `ERP InsForge OK (${Array.isArray(list) ? list[0]?.nombre || 'Conectado' : 'Conectado'})`;
+      } else {
+        detail = `HTTP ${res.status}`;
+      }
+    } else if (conn.type === 'erp_company_api') {
+      const origin = (conn.base_url || 'https://ai.salvathore.lat').replace(/\/mcp\/?$/i, '').replace(/\/+$/, '');
+      const res = await fetch(`${origin}/api/v1/erp/empresa`, {
+        headers: {
+          Authorization: `Bearer ${conn.secret}`,
+        },
+        signal: controller.signal,
+      });
+      ok = res.ok;
+      if (ok) {
+        const d: any = await res.json().catch(() => ({}));
+        const emp = d?.empresa || {};
+        detail = `Empresa #${emp.idempresa ?? '?'}: ${emp.nombre || 'Conectada'} (Solo Lectura)`;
       } else {
         detail = `HTTP ${res.status}`;
       }

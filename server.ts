@@ -837,11 +837,12 @@ app.post('/api/n8n/workflows/:id/toggle', requireAuth, requireAdmin, async (req:
 });
 
 // ==================== PROCUREMENT (APIFY + HERMES + ERP) ====================
-app.get('/api/procurement/overview', requireAuth, async (_req: Request, res: Response) => {
+app.get('/api/procurement/overview', requireAuth, async (req: Request, res: Response) => {
   try {
+    const requestedEmp = req.query.idempresa ? Number(req.query.idempresa) : undefined;
     const [requests, erp, live] = await Promise.all([
       Promise.resolve(listProcurementRequests()),
-      fetchErpLowStockProducts(),
+      fetchErpLowStockProducts(Number.isFinite(requestedEmp) ? requestedEmp : undefined),
       getLiveHermesAndDeskRpgStatus(),
     ]);
     const safeConns = listSafeConnections();

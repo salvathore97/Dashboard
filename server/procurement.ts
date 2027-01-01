@@ -335,6 +335,14 @@ async function sendApprovedPurchaseToErp(
   marginPct: number,
   idempresa: number
 ): Promise<{ ok: boolean; orderCode?: string; message: string }> {
+  const companyApis = getDecryptedConnectionsByType('erp_company_api');
+  if (companyApis.length > 0) {
+    return {
+      ok: false,
+      message: 'Modo Solo Lectura activo para la API de empresa (no se escriben órdenes ni productos en el ERP).',
+    };
+  }
+
   const erpConn = getDecryptedConnectionsByType('erp_insforge')[0];
   if (!erpConn || !erpConn.base_url || !erpConn.secret) {
     return { ok: false, message: 'ERP InsForge no configurado en Bóveda' };
@@ -503,10 +511,101 @@ export function deleteProcurementRequest(id: string): boolean {
   return true;
 }
 
-export async function fetchErpLowStockProducts() {
+function normalizeErpApiOrigin(baseUrl: string): string {
+  return (baseUrl || 'https://ai.salvathore.lat')
+    .trim()
+    .replace(/\/mcp\/?$/i, '')
+    .replace(/\/+$/, '');
+}
+
+export async function fetchErpLowStockProducts(requestedIdempresa?: number) {
+  // 1. Prioridad: API/MCP aislada por empresa (sg_live_*, Solo Lectura)
+  const companyConns = getDecryptedConnectionsByType('erp_company_api');
+  if (companyConns.length > 0) {
+    try {
+      const empresaInfos = await Promise.all(
+        companyConns.map(async (conn) => {
+          const origin = normalizeErpApiOrigin(conn.base_url);
+          const res = await fetch(`${origin}/api/v1/erp/empresa`, {
+            headers: { Authorization: `Bearer ${conn.secret}` },
+            signal: AbortSignal.timeout(7000),
+          });
+          if (!res.ok) return null;
+          const d: any = await res.json().catch(() => null);
+          if (!d?.empresa?.idempresa) return null;
+          return {
+            conn,
+            origin,
+            empresa: d.empresa,
+            permisos: Array.isArray(d.permisos) ? d.permisos : [],
+          };
+        })
+      );
+
+      const validInfos = empresaInfos.filter((x): x is NonNullable<typeof x> => x !== null);
+      if (validInfos.length === 0) {
+        return {
+          configured: true,
+          readOnly: true,
+          mode: 'company_readonly',
+          products: [],
+          empresas: [],
+          error: 'No se pudo autenticar con la API de empresa (verifica la llave sg_live_* en Bóveda).',
+        };
+      }
+
+      const selected =
+        (requestedIdempresa ? validInfos.find((v) => Number(v.empresa.idempresa) === Number(requestedIdempresa)) : null) ||
+        validInfos[0];
+
+      const headers = { Authorization: `Bearer ${selected.conn.secret}` };
+      const [prodRes, resRes] = await Promise.all([
+        fetch(`${selected.origin}/api/v1/erp/productos?limit=100`, {
+          headers,
+          signal: AbortSignal.timeout(7000),
+        }),
+        fetch(`${selected.origin}/api/v1/erp/resumen`, {
+          headers,
+          signal: AbortSignal.timeout(7000),
+        }).catch(() => null),
+      ]);
+
+      const prodData: any = prodRes.ok ? await prodRes.json().catch(() => ({})) : {};
+      const rawProducts = Array.isArray(prodData?.productos) ? prodData.productos : [];
+      rawProducts.sort((a: any, b: any) => Number(a.stockfis || 0) - Number(b.stockfis || 0));
+
+      const resumenData: any = resRes && resRes.ok ? await resRes.json().catch(() => null) : null;
+
+      return {
+        configured: true,
+        readOnly: true,
+        mode: 'company_readonly',
+        selectedIdempresa: Number(selected.empresa.idempresa),
+        selectedEmpresaNombre: String(selected.empresa.nombre || `Empresa #${selected.empresa.idempresa}`),
+        empresas: validInfos.map((v) => ({
+          idempresa: Number(v.empresa.idempresa),
+          nombre: String(v.empresa.nombre || `Empresa #${v.empresa.idempresa}`),
+          modulo_activo: v.empresa.modulo_activo || '',
+        })),
+        products: rawProducts.slice(0, 25),
+        resumen: resumenData?.ok ? resumenData : null,
+      };
+    } catch (err: any) {
+      return {
+        configured: true,
+        readOnly: true,
+        mode: 'company_readonly',
+        products: [],
+        empresas: [],
+        error: err?.message || 'Error consultando API de empresa (Solo Lectura)',
+      };
+    }
+  }
+
+  // 2. Respaldo legado (erp_insforge): SIEMPRE filtrado estrictamente por idempresa seleccionado
   const erpConn = getDecryptedConnectionsByType('erp_insforge')[0];
   if (!erpConn || !erpConn.base_url || !erpConn.secret) {
-    return { configured: false, products: [], empresas: [] };
+    return { configured: false, readOnly: true, mode: 'none', products: [], empresas: [] };
   }
 
   try {
@@ -517,26 +616,37 @@ export async function fetchErpLowStockProducts() {
       Authorization: `Bearer ${erpConn.secret}`,
       'Accept-Profile': 'salvathorefactos',
     };
-    const [prodRes, empRes] = await Promise.all([
-      fetch(`${erpConn.base_url}/api/database/records/productos?select=idproducto,referencia,descripcion,precio,coste,stockfis,idempresa&order=stockfis.asc&limit=20`, {
+    const empRes = await fetch(`${erpConn.base_url}/api/database/records/empresas?select=idempresa,nombre&order=idempresa.asc`, {
+      signal: controller.signal,
+      headers,
+    });
+    const empresas = empRes.ok ? await empRes.json().catch(() => []) : [];
+    const empList = Array.isArray(empresas) ? empresas : [];
+    const defaultEmpId = Number(erpConn.model) || Number(empList[0]?.idempresa) || 1;
+    const activeEmpId = requestedIdempresa ? Number(requestedIdempresa) : defaultEmpId;
+
+    const prodRes = await fetch(
+      `${erpConn.base_url}/api/database/records/productos?idempresa=eq.${activeEmpId}&select=idproducto,referencia,descripcion,precio,coste,stockfis,idempresa&order=stockfis.asc&limit=20`,
+      {
         signal: controller.signal,
         headers,
-      }),
-      fetch(`${erpConn.base_url}/api/database/records/empresas?select=idempresa,nombre`, {
-        signal: controller.signal,
-        headers,
-      }),
-    ]);
+      }
+    );
     clearTimeout(t);
 
     const products = prodRes.ok ? await prodRes.json().catch(() => []) : [];
-    const empresas = empRes.ok ? await empRes.json().catch(() => []) : [];
+    const activeEmpObj = empList.find((e: any) => Number(e.idempresa) === activeEmpId);
+
     return {
       configured: true,
+      readOnly: false,
+      mode: 'insforge',
+      selectedIdempresa: activeEmpId,
+      selectedEmpresaNombre: activeEmpObj?.nombre || `Empresa #${activeEmpId}`,
+      empresas: empList,
       products: Array.isArray(products) ? products : [],
-      empresas: Array.isArray(empresas) ? empresas : [],
     };
   } catch (err: any) {
-    return { configured: true, products: [], empresas: [], error: err?.message || 'Error conectando al ERP' };
+    return { configured: true, readOnly: false, products: [], empresas: [], error: err?.message || 'Error conectando al ERP' };
   }
 }

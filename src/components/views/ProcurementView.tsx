@@ -21,7 +21,17 @@ import { apiFetch } from '../../utils/api';
 
 export const ProcurementView: React.FC = () => {
   const [requests, setRequests] = useState<any[]>([]);
-  const [erp, setErp] = useState<{ configured: boolean; products: any[]; empresas?: any[]; error?: string }>({
+  const [erp, setErp] = useState<{
+    configured: boolean;
+    readOnly?: boolean;
+    mode?: string;
+    selectedIdempresa?: number;
+    selectedEmpresaNombre?: string;
+    products: any[];
+    empresas?: any[];
+    resumen?: any;
+    error?: string;
+  }>({
     configured: false,
     products: [],
     empresas: [],
@@ -40,21 +50,25 @@ export const ProcurementView: React.FC = () => {
   const [budget, setBudget] = useState('');
   const [shippingCost, setShippingCost] = useState('0');
   const [marginPct, setMarginPct] = useState('35');
-  const [idempresa, setIdempresa] = useState(1);
+  const [idempresa, setIdempresa] = useState<number>(5);
   const [source, setSource] = useState<'both' | 'amazon' | 'aliexpress'>('both');
   const [agent, setAgent] = useState<'marcos' | 'rodrigo'>('marcos');
   const [submitting, setSubmitting] = useState(false);
 
-  const loadOverview = async () => {
+  const loadOverview = async (overrideEmpId?: number) => {
     try {
-      const res = await apiFetch('/api/procurement/overview');
+      const targetEmp = overrideEmpId ?? idempresa;
+      const qs = targetEmp ? `?idempresa=${encodeURIComponent(String(targetEmp))}` : '';
+      const res = await apiFetch(`/api/procurement/overview${qs}`);
       if (res.ok) {
         const d = await res.json();
         setRequests(d.requests || []);
         setErp(d.erp || { configured: false, products: [], empresas: [] });
         setApifyConfigured(Boolean(d.apifyConfigured));
         setLive(d.live || null);
-        if (d.erp?.empresas?.length > 0 && idempresa === 1) {
+        if (d.erp?.selectedIdempresa) {
+          setIdempresa(Number(d.erp.selectedIdempresa));
+        } else if (d.erp?.empresas?.length > 0 && !overrideEmpId) {
           setIdempresa(d.erp.empresas[0].idempresa);
         }
       }
@@ -153,7 +167,7 @@ export const ProcurementView: React.FC = () => {
               </a>
             )}
             <button
-              onClick={loadOverview}
+              onClick={() => loadOverview()}
               className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
               title="Actualizar"
             >
@@ -188,33 +202,55 @@ export const ProcurementView: React.FC = () => {
                 : 'bg-slate-100 text-slate-600 border-slate-200'
             }`}
           >
-            ERP Facturación: {erp.configured ? `● Conectado (${erp.products.length} prod.)` : '○ Conectar en Bóveda'}
+            {erp.configured
+              ? `ERP ${erp.selectedEmpresaNombre || ''}${erp.selectedIdempresa ? ` (#${erp.selectedIdempresa})` : ''}: ● ${erp.readOnly ? 'Solo Lectura' : 'Conectado'} (${erp.products.length} prod.)`
+              : 'ERP Facturación: ○ Conectar en Bóveda'}
           </span>
         </div>
       </div>
 
-      {/* Quick ERP Low-Stock Products Suggestions */}
-      {erp.configured && erp.products.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-800 mb-2">
-            <Database className="w-4 h-4 text-teal-600" />
-            <span>Productos con menor stock en tu ERP (clic para cotizar):</span>
+      {/* Isolated Company Catalog (Read-only) */}
+      {erp.configured && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-bold text-slate-800">
+              <Database className="w-4 h-4 text-teal-600" />
+              <span>
+                Catálogo ERP aislado: {erp.selectedEmpresaNombre || `Empresa #${erp.selectedIdempresa}`}
+              </span>
+              {erp.readOnly && (
+                <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200 text-[10px] font-mono">
+                  SOLO LECTURA (sg_live)
+                </span>
+              )}
+            </div>
+            {erp.resumen && (
+              <div className="text-[11px] font-mono text-slate-500">
+                OC Pendientes: {erp.resumen.ordenes_compra_pendientes ?? 0} · Bajo mínimo: {erp.resumen.productos_bajo_minimo ?? 0}
+              </div>
+            )}
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {erp.products.slice(0, 12).map((p: any, idx: number) => {
-              const pName = p.descripcion || p.nombre || p.name || `Producto #${idx + 1}`;
-              return (
-                <button
-                  key={p.idproducto || idx}
-                  type="button"
-                  onClick={() => setQuery(String(pName))}
-                  className="px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-[11px] font-medium text-slate-700 cursor-pointer"
-                >
-                  + {pName} {p.stockfis !== undefined ? `(stock: ${p.stockfis})` : ''}
-                </button>
-              );
-            })}
-          </div>
+          {erp.products.length === 0 ? (
+            <div className="text-xs text-slate-500">
+              Esta empresa aún no tiene productos registrados en su catálogo ERP (aislamiento verificado: no se muestran productos de otras empresas).
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {erp.products.slice(0, 12).map((p: any, idx: number) => {
+                const pName = p.descripcion || p.nombre || p.name || `Producto #${idx + 1}`;
+                return (
+                  <button
+                    key={p.idproducto || idx}
+                    type="button"
+                    onClick={() => setQuery(String(pName))}
+                    className="px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-[11px] font-medium text-slate-700 cursor-pointer"
+                  >
+                    + {pName} {p.stockfis !== undefined ? `(stock: ${p.stockfis})` : ''}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -296,12 +332,16 @@ export const ProcurementView: React.FC = () => {
             {erp.empresas && erp.empresas.length > 0 && (
               <select
                 value={idempresa}
-                onChange={(e) => setIdempresa(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextId = Number(e.target.value);
+                  setIdempresa(nextId);
+                  loadOverview(nextId);
+                }}
                 className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-semibold"
               >
                 {erp.empresas.map((emp: any) => (
                   <option key={emp.idempresa} value={emp.idempresa}>
-                    Empresa ERP: {emp.nombre}
+                    Empresa ERP: {emp.nombre} (#{emp.idempresa})
                   </option>
                 ))}
               </select>
@@ -636,7 +676,7 @@ export const ProcurementView: React.FC = () => {
 
                 {isPending && (
                   <div className="flex flex-wrap gap-2 pt-1">
-                    {erp.configured && (
+                    {erp.configured && !erp.readOnly && (
                       <button
                         onClick={() => handleDecide(r, 'approve', true)}
                         className="flex-1 min-w-[180px] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
@@ -650,7 +690,7 @@ export const ProcurementView: React.FC = () => {
                       className="flex-1 min-w-[140px] py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>Solo Aprobar</span>
+                      <span>{erp.readOnly ? 'Aprobar Cotización (Solo Lectura ERP)' : 'Solo Aprobar'}</span>
                     </button>
                     <button
                       onClick={() => handleDecide(r, 'reject', false)}
