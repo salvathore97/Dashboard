@@ -548,6 +548,31 @@ app.get('/api/services/:id/telemetry', requireAuth, async (req: Request, res: Re
   }
 });
 
+app.post('/api/services/:id/diagnose', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const service = db.getService(req.params.id);
+    if (!service) {
+      res.status(404).json({ error: 'Servicio no encontrado' });
+      return;
+    }
+    const agent = req.body?.agent === 'mateo' ? 'mateo' : 'gabriel';
+    const coolifyApp = await getCoolifyAppDetailsByUrl(service.url);
+    const prompt = `Analiza este servicio de mi infraestructura:
+- Nombre: ${service.name}
+- URL: ${service.url}
+- Estado actual: ${service.status} (HTTP ${service.last_status_code}, latencia ${service.last_response_time_ms}ms, uptime ${service.uptime_percentage}%)
+- SSL restante: ${service.ssl_days_remaining ?? 'N/A'} días
+- Coolify: ${coolifyApp ? `${coolifyApp.instanceLabel}, estado ${coolifyApp.status}, repo ${coolifyApp.gitRepository} (${coolifyApp.gitBranch}), límites RAM=${coolifyApp.limitsMemory} CPU=${coolifyApp.limitsCpus}` : 'No vinculado'}
+
+Indica: 1) Posible causa si está caído o degradado, 2) Qué revisar en Coolify/GitHub, 3) Acción concreta recomendada.`;
+
+    const { reply, provider } = await generateHermesReply([], prompt, agent);
+    res.json({ success: true, diagnosis: reply, provider, agent });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al diagnosticar con Hermes' });
+  }
+});
+
 // ==================== COOLIFY CAPACITY & TELEMETRY ====================
 app.get('/api/coolify/overview', requireAuth, async (_req: Request, res: Response) => {
   try {
