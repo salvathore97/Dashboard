@@ -13,6 +13,7 @@ import {
   Sparkles,
   ChevronRight,
   Server,
+  KeyRound,
 } from 'lucide-react';
 import { SidebarTab, UserSession, SystemStats } from '../types';
 
@@ -46,6 +47,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Capacidad Coolify',
       icon: Server,
       description: 'RAM, Disco, Red y CPU',
+    },
+    {
+      id: 'connections' as SidebarTab,
+      label: 'Bóveda & Conexiones',
+      icon: KeyRound,
+      description: 'API Keys, Ollama, Hermes, DeskRPG',
     },
     {
       id: 'analytics' as SidebarTab,

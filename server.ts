@@ -6,7 +6,14 @@ import crypto from 'node:crypto';
 import dotenv from 'dotenv';
 import { db, hashPassword, verifyPassword } from './server/db.js';
 import { pingService, pingAllServices, startBackgroundMonitor } from './server/pinger.js';
-import { processAiChat, getExternalToolSchema, getOllamaConfig } from './server/ai.js';
+import { processAiChat, getExternalToolSchema, getOllamaConfig, getAvailableAgents } from './server/ai.js';
+import {
+  listSafeConnections,
+  createConnection,
+  updateConnection,
+  deleteConnection,
+  testVaultConnection,
+} from './server/vault.js';
 import {
   getCoolifyOverview,
   getCoolifyAppDetailsByUrl,
@@ -720,7 +727,65 @@ app.post('/api/database/seed-demo', requireAuth, requireAdmin, (_req: Request, r
   }
 });
 
-// ==================== LAUNCHPAD AI (OLLAMA) ROUTES ====================
+// ==================== ENCRYPTED CONNECTIONS VAULT (ADMIN ONLY) ====================
+app.get('/api/vault/connections', requireAuth, requireAdmin, (_req: Request, res: Response) => {
+  try {
+    res.json({ success: true, connections: listSafeConnections() });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al leer bóveda' });
+  }
+});
+
+app.post('/api/vault/connections', requireAuth, requireAdmin, (req: Request, res: Response) => {
+  try {
+    const { name, type, base_url, model, secret, enabled } = req.body;
+    if (!name || !type) {
+      res.status(400).json({ error: 'Nombre y tipo son obligatorios' });
+      return;
+    }
+    const connection = createConnection({ name, type, base_url, model, secret, enabled });
+    res.status(201).json({ success: true, connection });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al guardar conexión' });
+  }
+});
+
+app.put('/api/vault/connections/:id', requireAuth, requireAdmin, (req: Request, res: Response) => {
+  try {
+    const updated = updateConnection(req.params.id, req.body);
+    if (!updated) {
+      res.status(404).json({ error: 'Conexión no encontrada' });
+      return;
+    }
+    res.json({ success: true, connection: updated });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al actualizar conexión' });
+  }
+});
+
+app.delete('/api/vault/connections/:id', requireAuth, requireAdmin, (req: Request, res: Response) => {
+  try {
+    deleteConnection(req.params.id);
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al eliminar conexión' });
+  }
+});
+
+app.post('/api/vault/connections/:id/test', requireAuth, requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const result = await testVaultConnection(req.params.id);
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al probar conexión' });
+  }
+});
+
+// ==================== LAUNCHPAD AI (OLLAMA & AGENTS) ROUTES ====================
+app.get('/api/ai/agents', requireAuth, (_req: Request, res: Response) => {
+  res.json({ success: true, agents: getAvailableAgents() });
+});
+
 app.get('/api/ai/status', requireAuth, async (_req: Request, res: Response) => {
   const { baseUrl, model } = getOllamaConfig();
   try {
@@ -736,13 +801,13 @@ app.get('/api/ai/status', requireAuth, async (_req: Request, res: Response) => {
 
 const handleAiChat = async (req: Request, res: Response) => {
   try {
-    const { message, history } = req.body;
+    const { message, history, targetId } = req.body;
     if (!message) {
       res.status(400).json({ error: 'El mensaje para Launchpad AI es requerido' });
       return;
     }
 
-    const { reply, toolResults, provider } = await processAiChat(message, history || []);
+    const { reply, toolResults, provider } = await processAiChat(message, history || [], targetId);
     const updatedServices = db.getServices();
     const stats = db.getStats();
 

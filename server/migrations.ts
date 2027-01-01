@@ -160,6 +160,29 @@ export const migrations: Migration[] = [
       addColIfMissing('folders', 'sort_order', 'INTEGER DEFAULT 0');
     },
   },
+  {
+    version: 5,
+    name: '005_create_connections_vault',
+    up: (db: SqlDatabase) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS connections_vault (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          type TEXT NOT NULL,
+          base_url TEXT DEFAULT '',
+          model TEXT DEFAULT '',
+          encrypted_secret TEXT DEFAULT '',
+          secret_hint TEXT DEFAULT '',
+          enabled INTEGER DEFAULT 1,
+          last_status TEXT DEFAULT 'unknown',
+          last_checked_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      db.run(`CREATE INDEX IF NOT EXISTS idx_connections_vault_type ON connections_vault(type);`);
+    },
+  },
 ];
 
 /**

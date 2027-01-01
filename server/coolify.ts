@@ -1,6 +1,7 @@
 import os from 'node:os';
 import fs from 'node:fs';
 import { execSync } from 'node:child_process';
+import { getDecryptedConnectionsByType } from './vault.js';
 
 export interface HostTelemetry {
   source: 'local-host' | 'glances';
@@ -19,7 +20,7 @@ export interface HostTelemetry {
 }
 
 export interface CoolifyInstanceConfig {
-  id: 'homelab' | 'vps';
+  id: string;
   label: string;
   url: string;
   token: string;
@@ -28,24 +29,54 @@ export interface CoolifyInstanceConfig {
 
 function getCoolifyInstances(): CoolifyInstanceConfig[] {
   const list: CoolifyInstanceConfig[] = [];
+  const seenUrls = new Set<string>();
+
+  const pushUnique = (cfg: CoolifyInstanceConfig) => {
+    const clean = cfg.url.replace(/\/+$/, '').toLowerCase();
+    if (!clean || seenUrls.has(clean)) return;
+    seenUrls.add(clean);
+    list.push({ ...cfg, url: cfg.url.replace(/\/+$/, '') });
+  };
+
   if (process.env.COOLIFY_HOMELAB_URL && process.env.COOLIFY_HOMELAB_TOKEN) {
-    list.push({
+    pushUnique({
       id: 'homelab',
       label: 'Coolify Homelab',
-      url: process.env.COOLIFY_HOMELAB_URL.replace(/\/+$/, ''),
+      url: process.env.COOLIFY_HOMELAB_URL,
       token: process.env.COOLIFY_HOMELAB_TOKEN,
       glancesUrl: process.env.HOMELAB_GLANCES_URL?.replace(/\/+$/, ''),
     });
   }
   if (process.env.COOLIFY_VPS_URL && process.env.COOLIFY_VPS_TOKEN) {
-    list.push({
+    pushUnique({
       id: 'vps',
       label: 'Coolify Producción (VPS)',
-      url: process.env.COOLIFY_VPS_URL.replace(/\/+$/, ''),
+      url: process.env.COOLIFY_VPS_URL,
       token: process.env.COOLIFY_VPS_TOKEN,
       glancesUrl: process.env.VPS_GLANCES_URL?.replace(/\/+$/, ''),
     });
   }
+  if (process.env.COOLIFY_2_URL && process.env.COOLIFY_2_TOKEN) {
+    pushUnique({
+      id: 'coolify2',
+      label: 'Coolify 2 (Office / Hermes)',
+      url: process.env.COOLIFY_2_URL,
+      token: process.env.COOLIFY_2_TOKEN,
+    });
+  }
+
+  // Also include Coolify instances stored in the encrypted vault
+  for (const conn of getDecryptedConnectionsByType('coolify')) {
+    if (conn.base_url && conn.secret) {
+      pushUnique({
+        id: conn.id,
+        label: conn.name,
+        url: conn.base_url,
+        token: conn.secret,
+      });
+    }
+  }
+
   return list;
 }
 
@@ -168,7 +199,7 @@ export async function getCoolifyOverview() {
         id: inst.id,
         label: inst.label,
         baseUrl: inst.url,
-        connected: Boolean(srv),
+        connected: Boolean(srv) || appList.length > 0 || svcList.length > 0,
         server: srv
           ? {
               uuid: srv.uuid,

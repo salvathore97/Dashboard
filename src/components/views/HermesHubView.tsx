@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Bot, Send, Terminal, Sparkles, CheckCircle2 } from 'lucide-react';
+import { Bot, Send, Terminal, Sparkles, CheckCircle2, ExternalLink } from 'lucide-react';
 import { AiChatMessage, ServiceItem } from '../../types';
 import { apiFetch } from '../../utils/api';
 
@@ -25,6 +25,8 @@ Aquí puedo ayudarte con:
   const [loading, setLoading] = useState(false);
   const [ollamaConnected, setOllamaConnected] = useState<boolean>(false);
   const [ollamaModel, setOllamaModel] = useState<string>('Ollama');
+  const [agents, setAgents] = useState<Array<{ id: string; name: string; type: string; model?: string; url?: string }>>([]);
+  const [selectedAgentId, setSelectedAgentId] = useState<string>('ollama-default');
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -38,6 +40,17 @@ Aquí puedo ayudarte con:
         if (data) {
           setOllamaConnected(Boolean(data.connected));
           if (data.model) setOllamaModel(data.model);
+        }
+      })
+      .catch(() => {});
+
+    apiFetch('/api/ai/agents')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && Array.isArray(data.agents)) {
+          setAgents(data.agents);
+          const firstChat = data.agents.find((a: any) => a.type !== 'deskrpg');
+          if (firstChat) setSelectedAgentId(firstChat.id);
         }
       })
       .catch(() => {});
@@ -69,6 +82,7 @@ Aquí puedo ayudarte con:
         body: JSON.stringify({
           message: text,
           history: historyForApi,
+          targetId: selectedAgentId,
         }),
       }).catch(() => null);
 
@@ -112,11 +126,44 @@ Aquí puedo ayudarte con:
         <div>
           <h2 className="text-xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
             <Bot className="w-5 h-5 text-purple-600" />
-            <span>Launchpad AI Hub // Ollama</span>
+            <span>Launchpad AI Hub // Multi-Agente</span>
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            Asistente inteligente conectado a tu backend para gestionar programas y consultar salud en SQLite.
+            Conversa con Ollama, Hermes Agent u otros motores configurados en tu Bóveda Cifrada.
           </p>
+        </div>
+
+        {/* Agent Selector + DeskRPG Shortcut */}
+        <div className="flex items-center gap-2 flex-wrap">
+          {agents.filter((a) => a.type !== 'deskrpg').length > 0 && (
+            <select
+              value={selectedAgentId}
+              onChange={(e) => setSelectedAgentId(e.target.value)}
+              className="px-3 py-2 bg-white border border-purple-200 rounded-xl text-xs font-bold text-purple-900 shadow-2xs"
+            >
+              {agents
+                .filter((a) => a.type !== 'deskrpg')
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    🤖 {a.name} {a.model ? `(${a.model})` : ''}
+                  </option>
+                ))}
+            </select>
+          )}
+          {agents
+            .filter((a) => a.type === 'deskrpg' && a.url)
+            .map((d) => (
+              <a
+                key={d.id}
+                href={d.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-xs font-bold"
+              >
+                <span>Abrir {d.name}</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            ))}
         </div>
       </div>
 

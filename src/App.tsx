@@ -38,6 +38,7 @@ import { InspectorView } from './components/views/InspectorView';
 import { HermesHubView } from './components/views/HermesHubView';
 import { SettingsView } from './components/views/SettingsView';
 import { CoolifyView } from './components/views/CoolifyView';
+import { ConnectionsView } from './components/views/ConnectionsView';
 import { AddServiceModal } from './components/AddServiceModal';
 import { FolderModal } from './components/FolderModal';
 import { ProgramDetailModal } from './components/ProgramDetailModal';
@@ -467,6 +468,7 @@ export default function App() {
               <span className="font-extrabold text-sm text-slate-900 uppercase font-mono tracking-wider">
                 {currentTab === 'launchpad' && '🚀 Mis Programas'}
                 {currentTab === 'coolify' && '🖥️ Capacidad Coolify'}
+                {currentTab === 'connections' && '🔐 Bóveda & Conexiones'}
                 {currentTab === 'analytics' && '📊 Métricas & Uptime'}
                 {currentTab === 'incidents' && '⚠️ Registro de Caídas'}
                 {currentTab === 'inspector' && '⚡ Inspector HTTP'}
@@ -884,6 +886,9 @@ export default function App() {
 
           {/* TAB: COOLIFY CAPACITY */}
           {currentTab === 'coolify' && <CoolifyView />}
+
+          {/* TAB: CONNECTIONS VAULT */}
+          {currentTab === 'connections' && <ConnectionsView />}
 
           {/* TAB: ANALYTICS */}
           {currentTab === 'analytics' && (

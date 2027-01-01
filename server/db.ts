@@ -138,6 +138,10 @@ class DashboardDatabase {
     this.isInitialized = true;
   }
 
+  public getRawDb(): SqlDatabase | null {
+    return this.db;
+  }
+
   public persist() {
     if (!this.db) return;
     try {

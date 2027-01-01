@@ -1,5 +1,10 @@
 import { db } from './db.js';
 import { pingService, pingAllServices } from './pinger.js';
+import {
+  getDecryptedConnectionById,
+  getDecryptedConnectionsByType,
+  listSafeConnections,
+} from './vault.js';
 
 export interface AiChatMessage {
   role: 'user' | 'assistant' | 'system';
@@ -12,11 +17,14 @@ export interface AiChatMessage {
 }
 
 export function getOllamaConfig() {
+  const vaultOllama = getDecryptedConnectionsByType('ollama')[0];
   const baseUrl =
+    vaultOllama?.base_url ||
     db.getSetting('ollama_url') ||
     process.env.OLLAMA_BASE_URL ||
     'http://localhost:11434';
   const model =
+    vaultOllama?.model ||
     db.getSetting('ollama_model') ||
     process.env.OLLAMA_MODEL ||
     'llama3.1';
@@ -24,6 +32,31 @@ export function getOllamaConfig() {
     baseUrl: baseUrl.replace(/\/+$/, ''),
     model,
   };
+}
+
+export function getAvailableAgents() {
+  const conns = listSafeConnections().filter((c) => c.enabled);
+  const agents: Array<{ id: string; name: string; type: string; model?: string; url?: string }> = [];
+
+  const hasVaultOllama = conns.some((c) => c.type === 'ollama');
+  if (!hasVaultOllama) {
+    const { model } = getOllamaConfig();
+    agents.push({ id: 'ollama-default', name: 'Ollama (Local / Env)', type: 'ollama', model });
+  }
+
+  for (const c of conns) {
+    if (['ollama', 'hermes', 'openrouter', 'openai', 'deskrpg'].includes(c.type)) {
+      agents.push({
+        id: c.id,
+        name: c.name,
+        type: c.type,
+        model: c.model || undefined,
+        url: c.type === 'deskrpg' ? c.base_url : undefined,
+      });
+    }
+  }
+
+  return agents;
 }
 
 const ollamaTools = [
@@ -201,8 +234,57 @@ async function executeTool(name: string, args: any = {}) {
 
 export async function processAiChat(
   userMessage: string,
-  history: AiChatMessage[] = []
+  history: AiChatMessage[] = [],
+  targetId?: string
 ): Promise<{ reply: string; toolResults: any[]; provider: string }> {
+  // Route to Hermes Agent, OpenRouter, or OpenAI if selected from vault
+  if (targetId && targetId !== 'ollama-default') {
+    const conn = getDecryptedConnectionById(targetId);
+    if (conn && (conn.type === 'hermes' || conn.type === 'openrouter' || conn.type === 'openai')) {
+      const endpointBase =
+        conn.base_url ||
+        (conn.type === 'openrouter' ? 'https://openrouter.ai/api/v1' : 'https://api.openai.com/v1');
+      const modelName = conn.model || (conn.type === 'hermes' ? 'hermes-agent' : 'openai/gpt-4o-mini');
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 35000);
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (conn.secret) headers['Authorization'] = `Bearer ${conn.secret}`;
+
+        const res = await fetch(`${endpointBase}/chat/completions`, {
+          method: 'POST',
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: modelName,
+            messages: [
+              ...history.slice(-6).map((m) => ({
+                role: m.role === 'assistant' ? 'assistant' : 'user',
+                content: m.content,
+              })),
+              { role: 'user', content: userMessage },
+            ],
+          }),
+        });
+        clearTimeout(timeoutId);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data: any = await res.json();
+        const content = data?.choices?.[0]?.message?.content || 'Sin respuesta del agente.';
+        return {
+          reply: content,
+          toolResults: [],
+          provider: `${conn.type}:${conn.name}`,
+        };
+      } catch (err: any) {
+        return {
+          reply: `No se pudo conectar con ${conn.name}: ${err?.message || 'Error de red'}.`,
+          toolResults: [],
+          provider: `${conn.type}:error`,
+        };
+      }
+    }
+  }
+
   const { baseUrl, model } = getOllamaConfig();
 
   const systemInstruction = `
