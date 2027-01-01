@@ -802,13 +802,14 @@ app.post('/api/database/seed-demo', requireAuth, requireAdmin, (_req: Request, r
 // ==================== PROCUREMENT (APIFY + HERMES + ERP) ====================
 app.get('/api/procurement/overview', requireAuth, async (_req: Request, res: Response) => {
   try {
-    const [requests, erp] = await Promise.all([
+    const [requests, erp, live] = await Promise.all([
       Promise.resolve(listProcurementRequests()),
       fetchErpLowStockProducts(),
+      getLiveHermesAndDeskRpgStatus(),
     ]);
     const safeConns = listSafeConnections();
     const apifyConfigured = safeConns.some((c) => c.type === 'apify' && c.enabled);
-    res.json({ success: true, requests, erp, apifyConfigured });
+    res.json({ success: true, requests, erp, apifyConfigured, live });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Error en Compras' });
   }
@@ -835,7 +836,12 @@ app.post('/api/procurement/requests', requireAuth, (req: Request, res: Response)
 });
 
 app.post('/api/procurement/requests/:id/approve', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  const updated = decideProcurementRequest(req.params.id, 'approved', req.authUser?.username || 'admin');
+  const updated = decideProcurementRequest(
+    req.params.id,
+    'approved',
+    req.authUser?.username || 'admin',
+    String(req.body?.selected_product_url || '')
+  );
   if (!updated) {
     res.status(404).json({ error: 'Solicitud no encontrada' });
     return;
@@ -1185,6 +1191,22 @@ const registerExternalRoutes = (prefix: string) => {
 
   app.get(`${prefix}/status`, requireApiKey, (_req: Request, res: Response) => {
     res.json({ success: true, ...db.getStats() });
+  });
+
+  app.post(`${prefix}/procurement`, requireApiKey, (req: Request, res: Response) => {
+    const { product_query, quantity, target_budget, source, agent_profile } = req.body;
+    if (!product_query) {
+      res.status(400).json({ error: 'product_query requerido' });
+      return;
+    }
+    const created = createProcurementRequest({
+      product_query,
+      quantity,
+      target_budget,
+      source,
+      agent_profile: agent_profile || 'marcos',
+    });
+    res.status(201).json({ success: true, request: created });
   });
 };
 

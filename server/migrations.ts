@@ -246,6 +246,21 @@ export const migrations: Migration[] = [
       db.run(`CREATE INDEX IF NOT EXISTS idx_procurement_status ON procurement_requests(status);`);
     },
   },
+  {
+    version: 9,
+    name: '009_add_procurement_step_and_selection',
+    up: (db: SqlDatabase) => {
+      const addColIfMissing = (table: string, col: string, def: string) => {
+        const res = db.exec(`PRAGMA table_info(${table})`);
+        const exists = res[0]?.values?.some((row) => row[1] === col) ?? false;
+        if (!exists) {
+          db.run(`ALTER TABLE ${table} ADD COLUMN ${col} ${def};`);
+        }
+      };
+      addColIfMissing('procurement_requests', 'current_step', "TEXT DEFAULT 'apify'");
+      addColIfMissing('procurement_requests', 'selected_product_url', "TEXT DEFAULT ''");
+    },
+  },
 ];
 
 /**

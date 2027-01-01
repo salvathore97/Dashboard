@@ -19,6 +19,8 @@ export interface ProcurementRecord {
   source: string;
   agent_profile: string;
   status: string;
+  current_step?: string;
+  selected_product_url?: string;
   results_json: string;
   agent_recommendation: string;
   approved_by: string;
@@ -159,8 +161,8 @@ export function createProcurementRequest(input: {
 
   rawDb.run(
     `INSERT INTO procurement_requests (
-      id, product_query, quantity, target_budget, source, agent_profile, status, results_json, agent_recommendation, approved_by, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, 'searching', '[]', '', '', ?, ?)`,
+      id, product_query, quantity, target_budget, source, agent_profile, status, current_step, results_json, agent_recommendation, approved_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 'searching', 'apify', '[]', '', '', ?, ?)`,
     [
       id,
       input.product_query.trim(),
@@ -189,6 +191,13 @@ async function processProcurementInBackground(id: string) {
       req.product_query,
       (req.source as any) || 'both'
     );
+
+    // Move to Hermes analysis step
+    rawDb.run(
+      `UPDATE procurement_requests SET current_step = 'hermes', results_json = ?, updated_at = ? WHERE id = ?`,
+      [JSON.stringify(items), new Date().toISOString(), id]
+    );
+    db.persist();
 
     const itemsSummary =
       items.length > 0
@@ -223,7 +232,7 @@ Analiza costo unitario vs total, tiempo de envío estimado (Amazon vs AliExpress
     const now = new Date().toISOString();
 
     rawDb.run(
-      `UPDATE procurement_requests SET status = 'pending_approval', results_json = ?, agent_recommendation = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE procurement_requests SET status = 'pending_approval', current_step = 'done', results_json = ?, agent_recommendation = ?, updated_at = ? WHERE id = ?`,
       [JSON.stringify(items), reply, now, id]
     );
     db.persist();
@@ -240,7 +249,8 @@ Analiza costo unitario vs total, tiempo de envío estimado (Amazon vs AliExpress
 export function decideProcurementRequest(
   id: string,
   decision: 'approved' | 'rejected',
-  username: string
+  username: string,
+  selectedProductUrl = ''
 ): ProcurementRecord | null {
   const rawDb = db.getRawDb();
   if (!rawDb) return null;
@@ -249,8 +259,8 @@ export function decideProcurementRequest(
 
   const now = new Date().toISOString();
   rawDb.run(
-    `UPDATE procurement_requests SET status = ?, approved_by = ?, updated_at = ? WHERE id = ?`,
-    [decision, username, now, id]
+    `UPDATE procurement_requests SET status = ?, approved_by = ?, selected_product_url = ?, updated_at = ? WHERE id = ?`,
+    [decision, username, selectedProductUrl, now, id]
   );
   db.persist();
   db.logAudit(
