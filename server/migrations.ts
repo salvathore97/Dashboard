@@ -364,6 +364,14 @@ export const migrations: Migration[] = [
       db.run(`DELETE FROM department_policies;`);
     },
   },
+  {
+    version: 13,
+    name: '013_orient_legal_dominican_republic',
+    up: (db: SqlDatabase) => {
+      db.run(`DELETE FROM department_policies WHERE id = 'dept_legal';`);
+      db.run(`DELETE FROM agent_skills WHERE profile = 'legal';`);
+    },
+  },
 ];
 
 /**
