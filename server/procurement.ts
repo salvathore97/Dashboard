@@ -101,18 +101,26 @@ export async function searchProductsViaApify(
     });
     if (error) errors.push(`Amazon: ${error}`);
     for (const r of rawAmz.slice(0, 8)) {
-      const priceStr =
-        r.price && typeof r.price === 'object' && r.price.value !== undefined
-          ? `${r.price.currency || '$'}${r.price.value}`
-          : r.price !== null && r.price !== undefined
-          ? String(r.price)
-          : String(r.priceText || 'N/D');
+      let priceStr = 'N/D';
+      if (r.price && typeof r.price === 'object' && r.price.value !== undefined) {
+        const num = Number(r.price.value);
+        priceStr = `${r.price.currency || '$'}${Number.isFinite(num) ? num.toFixed(2) : r.price.value}`;
+      } else if (r.price !== null && r.price !== undefined) {
+        const num = Number(r.price);
+        priceStr = Number.isFinite(num) ? `$${num.toFixed(2)}` : String(r.price);
+      } else if (r.priceText) {
+        priceStr = String(r.priceText);
+      }
+      const directUrl =
+        r.url ||
+        r.productUrl ||
+        (r.asin ? `https://www.amazon.com/dp/${r.asin}` : `https://www.amazon.com/s?k=${encodeURIComponent(query)}`);
       items.push({
         source: 'amazon',
         title: String(r.title || r.name || query).slice(0, 120),
         price: priceStr,
         rating: String(r.stars ?? r.rating ?? '--'),
-        url: String(r.url || r.productUrl || `https://www.amazon.com/s?k=${encodeURIComponent(query)}`),
+        url: String(directUrl),
       });
     }
   }
@@ -201,7 +209,17 @@ ${itemsSummary}
 
 Analiza costo unitario vs total, tiempo de envío estimado (Amazon vs AliExpress), y recomienda la mejor opción para aprobar e ingresar al ERP de Facturación.`;
 
-    const { reply } = await generateHermesReply([], prompt, req.agent_profile);
+    let { reply, provider } = await generateHermesReply([], prompt, req.agent_profile);
+    if (provider === 'deterministic-fallback' || reply.includes('Launchpad AI listo')) {
+      const priced = items
+        .map((it) => ({ ...it, numPrice: Number(String(it.price).replace(/[^0-9.]/g, '')) }))
+        .filter((it) => Number.isFinite(it.numPrice) && it.numPrice > 0)
+        .sort((a, b) => a.numPrice - b.numPrice);
+      const best = priced[0];
+      reply = best
+        ? `Análisis de @${req.agent_profile} (${items.length} opciones encontradas):\n• Mejor precio: ${best.title} (${best.price}, ★ ${best.rating})\n• Total estimado x${req.quantity}: $${(best.numPrice * req.quantity).toFixed(2)}\n• Listo para aprobar e ingresar al ERP.`
+        : `Análisis de @${req.agent_profile}: Se encontraron ${items.length} opciones para "${req.product_query}". Revisa los enlaces arriba y aprueba la compra.`;
+    }
     const now = new Date().toISOString();
 
     rawDb.run(

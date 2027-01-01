@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { db } from './db.js';
 import { getDecryptedConnectionsByType } from './vault.js';
-import { processAiChat } from './ai.js';
+import { getOllamaConfig } from './ai.js';
 
 export interface CrmRule {
   id: string;
@@ -132,8 +132,40 @@ export async function generateHermesReply(
     }
   }
 
-  const fallback = await processAiChat(`${systemText}\n\nMensaje del cliente: ${userPrompt}`, messagesHistory);
-  return { reply: fallback.reply, provider: fallback.provider };
+  // Fallback 1: Direct Ollama /api/chat (without Launchpad URL tools so it answers any prompt)
+  try {
+    const { baseUrl, model } = getOllamaConfig();
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 45000);
+    const res = await fetch(`${baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model,
+        stream: false,
+        messages: [
+          { role: 'system', content: systemText },
+          ...messagesHistory.slice(-6),
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+    });
+    clearTimeout(timeoutId);
+    if (res.ok) {
+      const d: any = await res.json();
+      if (d?.message?.content) {
+        return { reply: d.message.content, provider: `ollama:${model}` };
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return {
+    reply: `No se pudo obtener respuesta de Hermes ni de Ollama en este momento.`,
+    provider: 'deterministic-fallback',
+  };
 }
 
 // ==================== CRM RULES CRUD ====================
