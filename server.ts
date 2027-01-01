@@ -887,6 +887,8 @@ app.post('/api/procurement/requests/:id/approve', requireAuth, async (req: Authe
       margin_pct: req.body?.margin_pct !== undefined ? Number(req.body.margin_pct) : undefined,
       idempresa: req.body?.idempresa !== undefined ? Number(req.body.idempresa) : undefined,
       codproveedor: req.body?.codproveedor ? String(req.body.codproveedor) : undefined,
+      familia: req.body?.familia ? String(req.body.familia) : undefined,
+      marca: req.body?.marca ? String(req.body.marca) : undefined,
       send_to_erp: Boolean(req.body?.send_to_erp),
     }
   );

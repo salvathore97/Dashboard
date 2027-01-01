@@ -328,102 +328,245 @@ Analiza costo unitario + envío, precio sugerido de venta con ${margin}% de marg
   }
 }
 
+function inferBrandFromTitle(title: string): string {
+  const cleaned = String(title || '')
+    .replace(/[^A-Za-z0-9\s-]/g, ' ')
+    .trim()
+    .split(/\s+/)[0];
+  if (!cleaned || cleaned.length < 2) return 'Generico';
+  return cleaned.slice(0, 32);
+}
+
+async function erpApiJson(
+  origin: string,
+  secret: string,
+  path: string,
+  method: 'GET' | 'POST' = 'GET',
+  body?: any
+): Promise<{ ok: boolean; status: number; data: any }> {
+  const res = await fetch(`${origin}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${secret}`,
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    signal: AbortSignal.timeout(10000),
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok && data?.ok !== false, status: res.status, data };
+}
+
 async function sendApprovedPurchaseToErp(
   req: ProcurementRecord,
   selectedItem: ScrapedProduct | null,
   shippingCost: number,
   marginPct: number,
   idempresa: number,
-  codproveedorOverride?: string
+  erpOpts?: { codproveedor?: string; familia?: string; marca?: string }
 ): Promise<{ ok: boolean; orderCode?: string; message: string }> {
   const unitBase = selectedItem ? parseNumericPrice(selectedItem.price) : 0;
   const qty = Math.max(1, Number(req.quantity) || 1);
   const unitWithShip = Number((unitBase + shippingCost / qty).toFixed(2));
+  const effectiveUnitCost = unitWithShip > 0 ? unitWithShip : Number(req.target_budget || 1);
+  const salePrice = Number((effectiveUnitCost * (1 + marginPct / 100)).toFixed(2));
   const prodDesc = (selectedItem?.title || req.product_query).slice(0, 140);
 
-  // 1. Si hay ERP Empresa API (sg_live_*), usar POST /api/v1/erp/ordenes-compra (pedidosprov)
+  // 1. Si hay ERP Empresa API (sg_live_*), ejecutar el flujo oficial de 5 pasos:
+  //    Proveedor -> Familia -> Marca -> Producto (stock) -> Orden de Compra
   const companyApis = getDecryptedConnectionsByType('erp_company_api');
   if (companyApis.length > 0) {
     try {
       for (const conn of companyApis) {
         const origin = normalizeErpApiOrigin(conn.base_url);
-        const empRes = await fetch(`${origin}/api/v1/erp/empresa`, {
-          headers: { Authorization: `Bearer ${conn.secret}` },
-          signal: AbortSignal.timeout(7000),
-        });
-        if (!empRes.ok) continue;
-        const empJson: any = await empRes.json().catch(() => null);
-        const empId = Number(empJson?.empresa?.idempresa);
+        const empCall = await erpApiJson(origin, conn.secret, '/api/v1/erp/empresa');
+        if (!empCall.ok) continue;
+
+        const empId = Number(empCall.data?.empresa?.idempresa);
         if (idempresa && empId && empId !== idempresa && companyApis.length > 1) {
           continue;
         }
-        const perms: string[] = Array.isArray(empJson?.permisos) ? empJson.permisos : [];
-        const canWrite = perms.includes('*') || perms.includes('write:compras');
-        if (!canWrite) {
+        const perms: string[] = Array.isArray(empCall.data?.permisos) ? empCall.data.permisos : [];
+        const canWriteCompras = perms.includes('*') || perms.includes('write:compras');
+        const canWriteProductos = perms.includes('*') || perms.includes('write:productos');
+        const canWriteProveedores = perms.includes('*') || perms.includes('write:proveedores');
+
+        if (!canWriteCompras) {
           return {
             ok: false,
-            message: `La llave de ${empJson?.empresa?.nombre || `Empresa #${empId}`} es solo lectura (sin permiso write:compras).`,
+            message: `La llave de ${empCall.data?.empresa?.nombre || `Empresa #${empId}`} es solo lectura (sin permiso write:compras).`,
           };
         }
 
-        let codproveedor = (codproveedorOverride || '').trim();
+        const empName = empCall.data?.empresa?.nombre || `Empresa #${empId}`;
+
+        // PASO 1: Proveedor (buscar o crear)
+        let codproveedor = (erpOpts?.codproveedor || '').trim();
         if (!codproveedor) {
-          const provRes = await fetch(`${origin}/api/v1/erp/proveedores?limit=50`, {
-            headers: { Authorization: `Bearer ${conn.secret}` },
-            signal: AbortSignal.timeout(7000),
-          });
-          const provJson: any = provRes.ok ? await provRes.json().catch(() => ({})) : {};
-          const provs: any[] = Array.isArray(provJson?.proveedores) ? provJson.proveedores : [];
           const sourceHint = (selectedItem?.source || req.source || 'amazon').toLowerCase();
-          const matchedProv =
-            provs.find((p) => String(p.nombre || '').toLowerCase().includes(sourceHint)) || provs[0];
-          codproveedor = matchedProv?.codproveedor || '';
+          const defaultProvName = sourceHint.includes('aliexpress')
+            ? 'AliExpress'
+            : 'Amazon.com Services LLC';
+          const provSearch = await erpApiJson(
+            origin,
+            conn.secret,
+            `/api/v1/erp/proveedores?q=${encodeURIComponent(sourceHint === 'both' ? 'amazon' : sourceHint)}&limit=20`
+          );
+          const provs: any[] = Array.isArray(provSearch.data?.proveedores) ? provSearch.data.proveedores : [];
+          if (provs.length > 0) {
+            codproveedor = String(provs[0].codproveedor || '');
+          } else {
+            const allProvs = await erpApiJson(origin, conn.secret, `/api/v1/erp/proveedores?limit=20`);
+            const anyProv = Array.isArray(allProvs.data?.proveedores) ? allProvs.data.proveedores[0] : null;
+            if (anyProv?.codproveedor) {
+              codproveedor = String(anyProv.codproveedor);
+            } else if (canWriteProveedores) {
+              const createdProv = await erpApiJson(origin, conn.secret, '/api/v1/erp/proveedores', 'POST', {
+                nombre: defaultProvName,
+                observaciones: 'Creado automáticamente por Launchpad Compras',
+                client_tx_id: `prov-${defaultProvName.toLowerCase().replace(/[^a-z0-9]/g, '')}-emp${empId}`,
+              });
+              if (createdProv.ok && createdProv.data?.codproveedor) {
+                codproveedor = String(createdProv.data.codproveedor);
+              }
+            }
+          }
         }
-
         if (!codproveedor) {
           return {
             ok: false,
-            message: 'No hay suplidores/proveedores creados en esta empresa ERP. Crea uno primero en Compras → Suplidores.',
+            message: 'Paso 1 fallido: No hay proveedor disponible ni permiso write:proveedores para crearlo.',
           };
         }
 
-        const ocRes = await fetch(`${origin}/api/v1/erp/ordenes-compra`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${conn.secret}`,
-          },
-          signal: AbortSignal.timeout(12000),
-          body: JSON.stringify({
-            codproveedor,
-            client_tx_id: `launchpad-${req.id}`,
-            observaciones: `Compra Launchpad (${selectedItem?.source || 'apify'}) · Margen est. +${marginPct}% · ${selectedItem?.url || ''}`.slice(0, 250),
-            items: [
-              {
-                descripcion: prodDesc,
-                cantidad: qty,
-                precio_unitario: unitWithShip > 0 ? unitWithShip : Number(req.target_budget || 1),
-              },
-            ],
-          }),
+        // PASO 2: Familia (categoría)
+        const familiaNombre = (erpOpts?.familia || '').trim() || 'General';
+        let codfamilia = '';
+        const famSearch = await erpApiJson(
+          origin,
+          conn.secret,
+          `/api/v1/erp/familias?q=${encodeURIComponent(familiaNombre)}`
+        );
+        const fams: any[] = Array.isArray(famSearch.data?.familias) ? famSearch.data.familias : [];
+        const exactFam = fams.find(
+          (f) => String(f.nombre || f.descripcion || '').toLowerCase() === familiaNombre.toLowerCase()
+        ) || fams[0];
+        if (exactFam?.codfamilia) {
+          codfamilia = String(exactFam.codfamilia);
+        } else if (canWriteProductos) {
+          const createdFam = await erpApiJson(origin, conn.secret, '/api/v1/erp/familias', 'POST', {
+            nombre: familiaNombre,
+            descripcion: `Categoría ${familiaNombre}`,
+            client_tx_id: `fam-${familiaNombre.toLowerCase().replace(/[^a-z0-9]/g, '')}-emp${empId}`,
+          });
+          if (createdFam.ok && createdFam.data?.codfamilia) {
+            codfamilia = String(createdFam.data.codfamilia);
+          }
+        }
+
+        // PASO 3: Marca (fabricante)
+        const marcaNombre = (erpOpts?.marca || '').trim() || inferBrandFromTitle(prodDesc);
+        let codfabricante = '';
+        const mrcSearch = await erpApiJson(
+          origin,
+          conn.secret,
+          `/api/v1/erp/marcas?q=${encodeURIComponent(marcaNombre)}`
+        );
+        const mrcs: any[] = Array.isArray(mrcSearch.data?.marcas) ? mrcSearch.data.marcas : [];
+        const exactMrc = mrcs.find(
+          (m) => String(m.nombre || '').toLowerCase() === marcaNombre.toLowerCase()
+        ) || mrcs[0];
+        if (exactMrc?.codfabricante) {
+          codfabricante = String(exactMrc.codfabricante);
+        } else if (canWriteProductos) {
+          const createdMrc = await erpApiJson(origin, conn.secret, '/api/v1/erp/marcas', 'POST', {
+            nombre: marcaNombre,
+            client_tx_id: `mrc-${marcaNombre.toLowerCase().replace(/[^a-z0-9]/g, '')}-emp${empId}`,
+          });
+          if (createdMrc.ok && createdMrc.data?.codfabricante) {
+            codfabricante = String(createdMrc.data.codfabricante);
+          }
+        }
+
+        // PASO 4: Producto en catálogo / stock
+        let idproducto: number | undefined;
+        let referencia = '';
+        const searchTerms = prodDesc.split(/\s+/).slice(0, 4).join(' ');
+        const prodSearch = await erpApiJson(
+          origin,
+          conn.secret,
+          `/api/v1/erp/productos?q=${encodeURIComponent(searchTerms)}&limit=15`
+        );
+        const foundProds: any[] = Array.isArray(prodSearch.data?.productos) ? prodSearch.data.productos : [];
+        const matchedProd = foundProds.find(
+          (p) => String(p.descripcion || '').toLowerCase() === prodDesc.toLowerCase()
+        ) || foundProds.find(
+          (p) => String(p.descripcion || '').toLowerCase().includes(req.product_query.toLowerCase())
+        );
+
+        if (matchedProd?.idproducto) {
+          idproducto = Number(matchedProd.idproducto);
+          referencia = String(matchedProd.referencia || '');
+        } else {
+          if (!canWriteProductos) {
+            return {
+              ok: false,
+              message: `Paso 4 bloqueado: El producto no existe en catálogo de ${empName} y tu llave sg_live_* no tiene permiso "write:productos" (necesario para crear Familia, Marca y Producto antes de la OC).`,
+            };
+          }
+          const createdProd = await erpApiJson(origin, conn.secret, '/api/v1/erp/productos', 'POST', {
+            descripcion: prodDesc,
+            codfamilia: codfamilia || undefined,
+            codfabricante: codfabricante || undefined,
+            coste: effectiveUnitCost,
+            precio: salePrice,
+            stock_minimo: Math.max(1, qty),
+            observaciones: `Creado desde Launchpad Compras (${selectedItem?.source || 'apify'}) ${selectedItem?.url || ''}`.slice(0, 220),
+            client_tx_id: `prod-${req.id}`,
+          });
+          if (!createdProd.ok || !createdProd.data?.idproducto) {
+            return {
+              ok: false,
+              message: `Error creando Producto/Stock en ERP (${createdProd.status}): ${createdProd.data?.error || 'Error desconocido'}`,
+            };
+          }
+          idproducto = Number(createdProd.data.idproducto);
+          referencia = String(createdProd.data.referencia || '');
+        }
+
+        // PASO 5: Orden de Compra vinculada al idproducto y referencia reales
+        const txNonce = Date.now().toString(36);
+        const ocCall = await erpApiJson(origin, conn.secret, '/api/v1/erp/ordenes-compra', 'POST', {
+          codproveedor,
+          client_tx_id: `oc-${req.id}-${txNonce}`,
+          observaciones: `Compra Launchpad (${selectedItem?.source || 'apify'}) · Ref ${referencia} · Margen +${marginPct}% · ${selectedItem?.url || ''}`.slice(0, 250),
+          items: [
+            {
+              idproducto,
+              referencia,
+              descripcion: prodDesc,
+              cantidad: qty,
+              precio_unitario: effectiveUnitCost,
+            },
+          ],
         });
-        const ocJson: any = await ocRes.json().catch(() => ({}));
-        if (!ocRes.ok || ocJson?.ok === false) {
+
+        if (!ocCall.ok) {
           return {
             ok: false,
-            message: `Error creando Orden de Compra en ERP (${ocRes.status}): ${ocJson?.error || 'Error desconocido'}`,
+            message: `Producto ${referencia} listo (ID #${idproducto}), pero error creando Orden de Compra (${ocCall.status}): ${ocCall.data?.error || 'Error desconocido'}`,
           };
         }
 
         const orderCode =
-          ocJson?.codigo ||
-          ocJson?.orden?.codigo ||
-          ocJson?.data?.codigo ||
+          ocCall.data?.codigo ||
+          ocCall.data?.orden?.codigo ||
+          ocCall.data?.data?.codigo ||
           `OC-EMP${empId}`;
         return {
           ok: true,
           orderCode,
-          message: `Orden de Compra ${orderCode} creada en ${empJson?.empresa?.nombre || `Empresa #${empId}`} (Suplidor ${codproveedor}, ${qty} x $${unitWithShip.toFixed(2)}).`,
+          message: `Orden ${orderCode} creada en ${empName} · Suplidor ${codproveedor} · Familia ${codfamilia || '-'} · Marca ${codfabricante || '-'} · Producto ${referencia} (ID #${idproducto}, ${qty} x $${effectiveUnitCost.toFixed(2)}).`,
         };
       }
 
@@ -442,7 +585,6 @@ async function sendApprovedPurchaseToErp(
   }
 
   const subtotal = Number((unitWithShip * qty).toFixed(2));
-  const salePrice = Number((unitWithShip * (1 + marginPct / 100)).toFixed(2));
   const orderCode = `OC-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
   const today = new Date().toISOString().slice(0, 10);
 
@@ -549,6 +691,8 @@ export async function decideProcurementRequest(
     margin_pct?: number;
     idempresa?: number;
     codproveedor?: string;
+    familia?: string;
+    marca?: string;
     send_to_erp?: boolean;
   }
 ): Promise<ProcurementRecord | null> {
@@ -579,7 +723,11 @@ export async function decideProcurementRequest(
       shippingCost,
       marginPct,
       idempresa,
-      opts?.codproveedor
+      {
+        codproveedor: opts?.codproveedor,
+        familia: opts?.familia,
+        marca: opts?.marca,
+      }
     );
     erpOrderCode = erpRes.orderCode || erpOrderCode;
     erpSyncStatus = erpRes.message;
@@ -656,7 +804,7 @@ export async function fetchErpLowStockProducts(requestedIdempresa?: number) {
         validInfos[0];
 
       const headers = { Authorization: `Bearer ${selected.conn.secret}` };
-      const [prodRes, resRes, provRes] = await Promise.all([
+      const [prodRes, resRes, provRes, famRes, mrcRes] = await Promise.all([
         fetch(`${selected.origin}/api/v1/erp/productos?limit=100`, {
           headers,
           signal: AbortSignal.timeout(7000),
@@ -669,6 +817,14 @@ export async function fetchErpLowStockProducts(requestedIdempresa?: number) {
           headers,
           signal: AbortSignal.timeout(7000),
         }).catch(() => null),
+        fetch(`${selected.origin}/api/v1/erp/familias`, {
+          headers,
+          signal: AbortSignal.timeout(7000),
+        }).catch(() => null),
+        fetch(`${selected.origin}/api/v1/erp/marcas`, {
+          headers,
+          signal: AbortSignal.timeout(7000),
+        }).catch(() => null),
       ]);
 
       const prodData: any = prodRes.ok ? await prodRes.json().catch(() => ({})) : {};
@@ -677,14 +833,21 @@ export async function fetchErpLowStockProducts(requestedIdempresa?: number) {
 
       const resumenData: any = resRes && resRes.ok ? await resRes.json().catch(() => null) : null;
       const provData: any = provRes && provRes.ok ? await provRes.json().catch(() => ({})) : {};
+      const famData: any = famRes && famRes.ok ? await famRes.json().catch(() => ({})) : {};
+      const mrcData: any = mrcRes && mrcRes.ok ? await mrcRes.json().catch(() => ({})) : {};
       const proveedores = Array.isArray(provData?.proveedores) ? provData.proveedores : [];
+      const familias = Array.isArray(famData?.familias) ? famData.familias : [];
+      const marcas = Array.isArray(mrcData?.marcas) ? mrcData.marcas : [];
       const canWriteCompras =
         selected.permisos.includes('*') || selected.permisos.includes('write:compras');
+      const canWriteProductos =
+        selected.permisos.includes('*') || selected.permisos.includes('write:productos');
 
       return {
         configured: true,
         readOnly: !canWriteCompras,
         canWriteCompras,
+        canWriteProductos,
         mode: 'company_readonly',
         selectedIdempresa: Number(selected.empresa.idempresa),
         selectedEmpresaNombre: String(selected.empresa.nombre || `Empresa #${selected.empresa.idempresa}`),
@@ -694,6 +857,8 @@ export async function fetchErpLowStockProducts(requestedIdempresa?: number) {
           modulo_activo: v.empresa.modulo_activo || '',
         })),
         proveedores,
+        familias,
+        marcas,
         products: rawProducts.slice(0, 25),
         resumen: resumenData?.ok ? resumenData : null,
       };

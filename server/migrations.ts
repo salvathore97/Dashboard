@@ -372,6 +372,14 @@ export const migrations: Migration[] = [
       db.run(`DELETE FROM agent_skills WHERE profile = 'legal';`);
     },
   },
+  {
+    version: 14,
+    name: '014_add_procurement_5step_erp_guide',
+    up: (db: SqlDatabase) => {
+      db.run(`DELETE FROM department_policies WHERE id = 'dept_procurement';`);
+      db.run(`DELETE FROM agent_skills WHERE profile IN ('marcos', 'rodrigo', 'daniel');`);
+    },
+  },
 ];
 
 /**

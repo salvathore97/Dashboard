@@ -25,12 +25,15 @@ export const ProcurementView: React.FC = () => {
     configured: boolean;
     readOnly?: boolean;
     canWriteCompras?: boolean;
+    canWriteProductos?: boolean;
     mode?: string;
     selectedIdempresa?: number;
     selectedEmpresaNombre?: string;
     products: any[];
     empresas?: any[];
     proveedores?: any[];
+    familias?: any[];
+    marcas?: any[];
     resumen?: any;
     error?: string;
   }>({
@@ -38,6 +41,8 @@ export const ProcurementView: React.FC = () => {
     products: [],
     empresas: [],
     proveedores: [],
+    familias: [],
+    marcas: [],
   });
   const [apifyConfigured, setApifyConfigured] = useState(false);
   const [live, setLive] = useState<any>(null);
@@ -47,6 +52,8 @@ export const ProcurementView: React.FC = () => {
   const [editShipping, setEditShipping] = useState<Record<string, number>>({});
   const [editEmpresas, setEditEmpresas] = useState<Record<string, number>>({});
   const [editProveedores, setEditProveedores] = useState<Record<string, string>>({});
+  const [editFamilias, setEditFamilias] = useState<Record<string, string>>({});
+  const [editMarcas, setEditMarcas] = useState<Record<string, string>>({});
 
   // Form
   const [query, setQuery] = useState('');
@@ -129,6 +136,8 @@ export const ProcurementView: React.FC = () => {
         margin_pct: editMargins[r.id] ?? r.margin_pct ?? 35,
         idempresa: editEmpresas[r.id] ?? r.idempresa ?? erp.selectedIdempresa ?? 5,
         codproveedor: editProveedores[r.id] || '',
+        familia: editFamilias[r.id] || '',
+        marca: editMarcas[r.id] || '',
         send_to_erp: sendToErp,
       }),
     });
@@ -211,7 +220,7 @@ export const ProcurementView: React.FC = () => {
             }`}
           >
             {erp.configured
-              ? `ERP ${erp.selectedEmpresaNombre || ''}${erp.selectedIdempresa ? ` (#${erp.selectedIdempresa})` : ''}: ● ${erp.canWriteCompras ? 'Lectura + OC Activo' : erp.readOnly ? 'Solo Lectura' : 'Conectado'} (${erp.products.length} prod.)`
+              ? `ERP ${erp.selectedEmpresaNombre || ''}${erp.selectedIdempresa ? ` (#${erp.selectedIdempresa})` : ''}: ● ${erp.canWriteCompras && erp.canWriteProductos ? 'Stock + OC Activo' : erp.canWriteCompras ? 'OC Activo (Falta write:productos)' : erp.readOnly ? 'Solo Lectura' : 'Conectado'} (${erp.products.length} prod.)`
               : 'ERP Facturación: ○ Conectar en Bóveda'}
           </span>
         </div>
@@ -606,7 +615,7 @@ export const ProcurementView: React.FC = () => {
                       <span className="font-bold text-slate-800">
                         Comparativa de Costo, Envío y Margen ERP
                       </span>
-                      {(isPending || (r.status === 'approved' && !r.erp_order_code)) && (
+                      {(isPending || (r.status === 'approved' && erp.configured && !erp.readOnly)) && (
                         <div className="flex items-center gap-2 flex-wrap font-mono">
                           <label className="flex items-center gap-1 text-[11px]">
                             Envío $:
@@ -650,6 +659,36 @@ export const ProcurementView: React.FC = () => {
                               ))}
                             </select>
                           )}
+                          <input
+                            type="text"
+                            list={`fam-list-${r.id}`}
+                            value={editFamilias[r.id] ?? ''}
+                            onChange={(e) =>
+                              setEditFamilias((prev) => ({ ...prev, [r.id]: e.target.value }))
+                            }
+                            placeholder="Familia (auto: General)"
+                            className="w-32 px-2 py-1 bg-white border border-slate-300 rounded-lg text-[11px] font-sans"
+                          />
+                          <datalist id={`fam-list-${r.id}`}>
+                            {(erp.familias || []).map((f: any) => (
+                              <option key={f.codfamilia} value={f.nombre || f.descripcion} />
+                            ))}
+                          </datalist>
+                          <input
+                            type="text"
+                            list={`mrc-list-${r.id}`}
+                            value={editMarcas[r.id] ?? ''}
+                            onChange={(e) =>
+                              setEditMarcas((prev) => ({ ...prev, [r.id]: e.target.value }))
+                            }
+                            placeholder="Marca (auto producto)"
+                            className="w-32 px-2 py-1 bg-white border border-slate-300 rounded-lg text-[11px] font-sans"
+                          />
+                          <datalist id={`mrc-list-${r.id}`}>
+                            {(erp.marcas || []).map((m: any) => (
+                              <option key={m.codfabricante} value={m.nombre} />
+                            ))}
+                          </datalist>
                           {erp.empresas && erp.empresas.length > 0 && (
                             <select
                               value={curEmpresa}
@@ -702,15 +741,21 @@ export const ProcurementView: React.FC = () => {
                   </div>
                 )}
 
-                {(isPending || (r.status === 'approved' && !r.erp_order_code && erp.configured && !erp.readOnly)) && (
+                {(isPending || (r.status === 'approved' && erp.configured && !erp.readOnly)) && (
                   <div className="flex flex-wrap gap-2 pt-1">
                     {erp.configured && !erp.readOnly && (
                       <button
                         onClick={() => handleDecide(r, 'approve', true)}
-                        className="flex-1 min-w-[200px] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                        className="flex-1 min-w-[220px] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                       >
                         <Send className="w-4 h-4" />
-                        <span>{r.status === 'approved' ? 'Crear Orden de Compra (OC) en ERP' : 'Aprobar & Enviar Orden al ERP'}</span>
+                        <span>
+                          {r.erp_order_code
+                            ? 'Crear Nueva OC + Producto en ERP (5 pasos)'
+                            : r.status === 'approved'
+                              ? 'Crear Producto (Stock) + OC en ERP'
+                              : 'Aprobar & Crear Stock + OC en ERP'}
+                        </span>
                       </button>
                     )}
                     {isPending && (
