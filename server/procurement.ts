@@ -333,14 +333,107 @@ async function sendApprovedPurchaseToErp(
   selectedItem: ScrapedProduct | null,
   shippingCost: number,
   marginPct: number,
-  idempresa: number
+  idempresa: number,
+  codproveedorOverride?: string
 ): Promise<{ ok: boolean; orderCode?: string; message: string }> {
+  const unitBase = selectedItem ? parseNumericPrice(selectedItem.price) : 0;
+  const qty = Math.max(1, Number(req.quantity) || 1);
+  const unitWithShip = Number((unitBase + shippingCost / qty).toFixed(2));
+  const prodDesc = (selectedItem?.title || req.product_query).slice(0, 140);
+
+  // 1. Si hay ERP Empresa API (sg_live_*), usar POST /api/v1/erp/ordenes-compra (pedidosprov)
   const companyApis = getDecryptedConnectionsByType('erp_company_api');
   if (companyApis.length > 0) {
-    return {
-      ok: false,
-      message: 'Modo Solo Lectura activo para la API de empresa (no se escriben órdenes ni productos en el ERP).',
-    };
+    try {
+      for (const conn of companyApis) {
+        const origin = normalizeErpApiOrigin(conn.base_url);
+        const empRes = await fetch(`${origin}/api/v1/erp/empresa`, {
+          headers: { Authorization: `Bearer ${conn.secret}` },
+          signal: AbortSignal.timeout(7000),
+        });
+        if (!empRes.ok) continue;
+        const empJson: any = await empRes.json().catch(() => null);
+        const empId = Number(empJson?.empresa?.idempresa);
+        if (idempresa && empId && empId !== idempresa && companyApis.length > 1) {
+          continue;
+        }
+        const perms: string[] = Array.isArray(empJson?.permisos) ? empJson.permisos : [];
+        const canWrite = perms.includes('*') || perms.includes('write:compras');
+        if (!canWrite) {
+          return {
+            ok: false,
+            message: `La llave de ${empJson?.empresa?.nombre || `Empresa #${empId}`} es solo lectura (sin permiso write:compras).`,
+          };
+        }
+
+        let codproveedor = (codproveedorOverride || '').trim();
+        if (!codproveedor) {
+          const provRes = await fetch(`${origin}/api/v1/erp/proveedores?limit=50`, {
+            headers: { Authorization: `Bearer ${conn.secret}` },
+            signal: AbortSignal.timeout(7000),
+          });
+          const provJson: any = provRes.ok ? await provRes.json().catch(() => ({})) : {};
+          const provs: any[] = Array.isArray(provJson?.proveedores) ? provJson.proveedores : [];
+          const sourceHint = (selectedItem?.source || req.source || 'amazon').toLowerCase();
+          const matchedProv =
+            provs.find((p) => String(p.nombre || '').toLowerCase().includes(sourceHint)) || provs[0];
+          codproveedor = matchedProv?.codproveedor || '';
+        }
+
+        if (!codproveedor) {
+          return {
+            ok: false,
+            message: 'No hay suplidores/proveedores creados en esta empresa ERP. Crea uno primero en Compras → Suplidores.',
+          };
+        }
+
+        const ocRes = await fetch(`${origin}/api/v1/erp/ordenes-compra`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${conn.secret}`,
+          },
+          signal: AbortSignal.timeout(12000),
+          body: JSON.stringify({
+            codproveedor,
+            client_tx_id: `launchpad-${req.id}`,
+            observaciones: `Compra Launchpad (${selectedItem?.source || 'apify'}) · Margen est. +${marginPct}% · ${selectedItem?.url || ''}`.slice(0, 250),
+            items: [
+              {
+                descripcion: prodDesc,
+                cantidad: qty,
+                precio_unitario: unitWithShip > 0 ? unitWithShip : Number(req.target_budget || 1),
+              },
+            ],
+          }),
+        });
+        const ocJson: any = await ocRes.json().catch(() => ({}));
+        if (!ocRes.ok || ocJson?.ok === false) {
+          return {
+            ok: false,
+            message: `Error creando Orden de Compra en ERP (${ocRes.status}): ${ocJson?.error || 'Error desconocido'}`,
+          };
+        }
+
+        const orderCode =
+          ocJson?.codigo ||
+          ocJson?.orden?.codigo ||
+          ocJson?.data?.codigo ||
+          `OC-EMP${empId}`;
+        return {
+          ok: true,
+          orderCode,
+          message: `Orden de Compra ${orderCode} creada en ${empJson?.empresa?.nombre || `Empresa #${empId}`} (Suplidor ${codproveedor}, ${qty} x $${unitWithShip.toFixed(2)}).`,
+        };
+      }
+
+      return {
+        ok: false,
+        message: `No se encontró llave ERP configurada para la Empresa #${idempresa}.`,
+      };
+    } catch (err: any) {
+      return { ok: false, message: err?.message || 'Error enviando Orden de Compra al ERP' };
+    }
   }
 
   const erpConn = getDecryptedConnectionsByType('erp_insforge')[0];
@@ -348,14 +441,10 @@ async function sendApprovedPurchaseToErp(
     return { ok: false, message: 'ERP InsForge no configurado en Bóveda' };
   }
 
-  const unitBase = selectedItem ? parseNumericPrice(selectedItem.price) : 0;
-  const qty = Math.max(1, Number(req.quantity) || 1);
-  const unitWithShip = Number((unitBase + shippingCost / qty).toFixed(2));
   const subtotal = Number((unitWithShip * qty).toFixed(2));
   const salePrice = Number((unitWithShip * (1 + marginPct / 100)).toFixed(2));
   const orderCode = `OC-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
   const today = new Date().toISOString().slice(0, 10);
-  const prodDesc = (selectedItem?.title || req.product_query).slice(0, 180);
 
   try {
     // 1. Insert Purchase Order into public.ordenes_compra
@@ -459,6 +548,7 @@ export async function decideProcurementRequest(
     shipping_cost?: number;
     margin_pct?: number;
     idempresa?: number;
+    codproveedor?: string;
     send_to_erp?: boolean;
   }
 ): Promise<ProcurementRecord | null> {
@@ -470,7 +560,7 @@ export async function decideProcurementRequest(
   const selectedUrl = opts?.selected_product_url || existing.selected_product_url || '';
   const shippingCost = opts?.shipping_cost !== undefined ? Number(opts.shipping_cost) : (Number(existing.shipping_cost) || 0);
   const marginPct = opts?.margin_pct !== undefined ? Number(opts.margin_pct) : (Number(existing.margin_pct) || 35);
-  const idempresa = opts?.idempresa !== undefined ? Number(opts.idempresa) : (Number(existing.idempresa) || 1);
+  const idempresa = opts?.idempresa !== undefined ? Number(opts.idempresa) : (Number(existing.idempresa) || 5);
 
   let erpOrderCode = existing.erp_order_code || '';
   let erpSyncStatus = existing.erp_sync_status || '';
@@ -483,7 +573,14 @@ export async function decideProcurementRequest(
       items = [];
     }
     const matched = items.find((i) => i.url === selectedUrl) || items[0] || null;
-    const erpRes = await sendApprovedPurchaseToErp(existing, matched, shippingCost, marginPct, idempresa);
+    const erpRes = await sendApprovedPurchaseToErp(
+      existing,
+      matched,
+      shippingCost,
+      marginPct,
+      idempresa,
+      opts?.codproveedor
+    );
     erpOrderCode = erpRes.orderCode || erpOrderCode;
     erpSyncStatus = erpRes.message;
   }
@@ -559,12 +656,16 @@ export async function fetchErpLowStockProducts(requestedIdempresa?: number) {
         validInfos[0];
 
       const headers = { Authorization: `Bearer ${selected.conn.secret}` };
-      const [prodRes, resRes] = await Promise.all([
+      const [prodRes, resRes, provRes] = await Promise.all([
         fetch(`${selected.origin}/api/v1/erp/productos?limit=100`, {
           headers,
           signal: AbortSignal.timeout(7000),
         }),
         fetch(`${selected.origin}/api/v1/erp/resumen`, {
+          headers,
+          signal: AbortSignal.timeout(7000),
+        }).catch(() => null),
+        fetch(`${selected.origin}/api/v1/erp/proveedores?limit=50`, {
           headers,
           signal: AbortSignal.timeout(7000),
         }).catch(() => null),
@@ -575,10 +676,15 @@ export async function fetchErpLowStockProducts(requestedIdempresa?: number) {
       rawProducts.sort((a: any, b: any) => Number(a.stockfis || 0) - Number(b.stockfis || 0));
 
       const resumenData: any = resRes && resRes.ok ? await resRes.json().catch(() => null) : null;
+      const provData: any = provRes && provRes.ok ? await provRes.json().catch(() => ({})) : {};
+      const proveedores = Array.isArray(provData?.proveedores) ? provData.proveedores : [];
+      const canWriteCompras =
+        selected.permisos.includes('*') || selected.permisos.includes('write:compras');
 
       return {
         configured: true,
-        readOnly: true,
+        readOnly: !canWriteCompras,
+        canWriteCompras,
         mode: 'company_readonly',
         selectedIdempresa: Number(selected.empresa.idempresa),
         selectedEmpresaNombre: String(selected.empresa.nombre || `Empresa #${selected.empresa.idempresa}`),
@@ -587,6 +693,7 @@ export async function fetchErpLowStockProducts(requestedIdempresa?: number) {
           nombre: String(v.empresa.nombre || `Empresa #${v.empresa.idempresa}`),
           modulo_activo: v.empresa.modulo_activo || '',
         })),
+        proveedores,
         products: rawProducts.slice(0, 25),
         resumen: resumenData?.ok ? resumenData : null,
       };

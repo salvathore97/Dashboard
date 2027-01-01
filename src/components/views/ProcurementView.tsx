@@ -24,17 +24,20 @@ export const ProcurementView: React.FC = () => {
   const [erp, setErp] = useState<{
     configured: boolean;
     readOnly?: boolean;
+    canWriteCompras?: boolean;
     mode?: string;
     selectedIdempresa?: number;
     selectedEmpresaNombre?: string;
     products: any[];
     empresas?: any[];
+    proveedores?: any[];
     resumen?: any;
     error?: string;
   }>({
     configured: false,
     products: [],
     empresas: [],
+    proveedores: [],
   });
   const [apifyConfigured, setApifyConfigured] = useState(false);
   const [live, setLive] = useState<any>(null);
@@ -43,6 +46,7 @@ export const ProcurementView: React.FC = () => {
   const [editMargins, setEditMargins] = useState<Record<string, number>>({});
   const [editShipping, setEditShipping] = useState<Record<string, number>>({});
   const [editEmpresas, setEditEmpresas] = useState<Record<string, number>>({});
+  const [editProveedores, setEditProveedores] = useState<Record<string, string>>({});
 
   // Form
   const [query, setQuery] = useState('');
@@ -123,13 +127,17 @@ export const ProcurementView: React.FC = () => {
         selected_product_url: selectedUrls[r.id] || r.selected_product_url || '',
         shipping_cost: editShipping[r.id] ?? r.shipping_cost ?? 0,
         margin_pct: editMargins[r.id] ?? r.margin_pct ?? 35,
-        idempresa: editEmpresas[r.id] ?? r.idempresa ?? 1,
+        idempresa: editEmpresas[r.id] ?? r.idempresa ?? erp.selectedIdempresa ?? 5,
+        codproveedor: editProveedores[r.id] || '',
         send_to_erp: sendToErp,
       }),
     });
     if (res.ok) {
       const d = await res.json();
       setRequests((prev) => prev.map((item) => (item.id === r.id ? d.request : item)));
+      if (sendToErp) {
+        await loadOverview();
+      }
     }
   };
 
@@ -203,7 +211,7 @@ export const ProcurementView: React.FC = () => {
             }`}
           >
             {erp.configured
-              ? `ERP ${erp.selectedEmpresaNombre || ''}${erp.selectedIdempresa ? ` (#${erp.selectedIdempresa})` : ''}: ● ${erp.readOnly ? 'Solo Lectura' : 'Conectado'} (${erp.products.length} prod.)`
+              ? `ERP ${erp.selectedEmpresaNombre || ''}${erp.selectedIdempresa ? ` (#${erp.selectedIdempresa})` : ''}: ● ${erp.canWriteCompras ? 'Lectura + OC Activo' : erp.readOnly ? 'Solo Lectura' : 'Conectado'} (${erp.products.length} prod.)`
               : 'ERP Facturación: ○ Conectar en Bóveda'}
           </span>
         </div>
@@ -218,11 +226,15 @@ export const ProcurementView: React.FC = () => {
               <span>
                 Catálogo ERP aislado: {erp.selectedEmpresaNombre || `Empresa #${erp.selectedIdempresa}`}
               </span>
-              {erp.readOnly && (
+              {erp.readOnly ? (
                 <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200 text-[10px] font-mono">
                   SOLO LECTURA (sg_live)
                 </span>
-              )}
+              ) : erp.canWriteCompras ? (
+                <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono">
+                  LECTURA + ÓRDENES OC (sg_live)
+                </span>
+              ) : null}
             </div>
             {erp.resumen && (
               <div className="text-[11px] font-mono text-slate-500">
@@ -594,7 +606,7 @@ export const ProcurementView: React.FC = () => {
                       <span className="font-bold text-slate-800">
                         Comparativa de Costo, Envío y Margen ERP
                       </span>
-                      {isPending && (
+                      {(isPending || (r.status === 'approved' && !r.erp_order_code)) && (
                         <div className="flex items-center gap-2 flex-wrap font-mono">
                           <label className="flex items-center gap-1 text-[11px]">
                             Envío $:
@@ -622,6 +634,22 @@ export const ProcurementView: React.FC = () => {
                               className="w-16 px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs"
                             />
                           </label>
+                          {erp.proveedores && erp.proveedores.length > 0 && (
+                            <select
+                              value={editProveedores[r.id] || ''}
+                              onChange={(e) =>
+                                setEditProveedores((prev) => ({ ...prev, [r.id]: e.target.value }))
+                              }
+                              className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-[11px] font-sans font-semibold"
+                            >
+                              <option value="">Suplidor auto (Amazon / 1°)</option>
+                              {erp.proveedores.map((prov: any) => (
+                                <option key={prov.codproveedor} value={prov.codproveedor}>
+                                  {prov.nombre} ({prov.codproveedor})
+                                </option>
+                              ))}
+                            </select>
+                          )}
                           {erp.empresas && erp.empresas.length > 0 && (
                             <select
                               value={curEmpresa}
@@ -674,31 +702,35 @@ export const ProcurementView: React.FC = () => {
                   </div>
                 )}
 
-                {isPending && (
+                {(isPending || (r.status === 'approved' && !r.erp_order_code && erp.configured && !erp.readOnly)) && (
                   <div className="flex flex-wrap gap-2 pt-1">
                     {erp.configured && !erp.readOnly && (
                       <button
                         onClick={() => handleDecide(r, 'approve', true)}
-                        className="flex-1 min-w-[180px] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                        className="flex-1 min-w-[200px] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                       >
                         <Send className="w-4 h-4" />
-                        <span>Aprobar & Enviar al ERP</span>
+                        <span>{r.status === 'approved' ? 'Crear Orden de Compra (OC) en ERP' : 'Aprobar & Enviar Orden al ERP'}</span>
                       </button>
                     )}
-                    <button
-                      onClick={() => handleDecide(r, 'approve', false)}
-                      className="flex-1 min-w-[140px] py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>{erp.readOnly ? 'Aprobar Cotización (Solo Lectura ERP)' : 'Solo Aprobar'}</span>
-                    </button>
-                    <button
-                      onClick={() => handleDecide(r, 'reject', false)}
-                      className="py-2.5 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <XCircle className="w-4 h-4" />
-                      <span>Rechazar</span>
-                    </button>
+                    {isPending && (
+                      <>
+                        <button
+                          onClick={() => handleDecide(r, 'approve', false)}
+                          className="flex-1 min-w-[140px] py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Solo Aprobar</span>
+                        </button>
+                        <button
+                          onClick={() => handleDecide(r, 'reject', false)}
+                          className="py-2.5 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <XCircle className="w-4 h-4" />
+                          <span>Rechazar</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </motion.div>
