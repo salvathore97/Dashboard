@@ -328,15 +328,21 @@ export async function testVaultConnection(id: string): Promise<{ ok: boolean; st
         detail = `HTTP ${res.status}`;
       }
     } else if (conn.type === 'erp_insforge') {
-      const res = await fetch(`${conn.base_url}/rest/v1/`, {
+      const res = await fetch(`${conn.base_url}/api/database/records/empresas?limit=1&select=idempresa,nombre`, {
         headers: {
           apikey: conn.secret,
           Authorization: `Bearer ${conn.secret}`,
+          'Accept-Profile': 'salvathorefactos',
         },
         signal: controller.signal,
       });
-      ok = res.ok || res.status === 200 || res.status === 404;
-      detail = ok ? 'ERP InsForge conectado' : `HTTP ${res.status}`;
+      ok = res.ok;
+      if (ok) {
+        const list: any = await res.json().catch(() => []);
+        detail = `ERP InsForge OK (${Array.isArray(list) ? list[0]?.nombre || 'Conectado' : 'Conectado'})`;
+      } else {
+        detail = `HTTP ${res.status}`;
+      }
     } else {
       const headers: Record<string, string> = {};
       if (conn.secret) headers['Authorization'] = `Bearer ${conn.secret}`;

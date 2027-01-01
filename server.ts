@@ -817,7 +817,7 @@ app.get('/api/procurement/overview', requireAuth, async (_req: Request, res: Res
 
 app.post('/api/procurement/requests', requireAuth, (req: Request, res: Response) => {
   try {
-    const { product_query, quantity, target_budget, source, agent_profile } = req.body;
+    const { product_query, quantity, target_budget, shipping_cost, margin_pct, idempresa, source, agent_profile } = req.body;
     if (!product_query || !String(product_query).trim()) {
       res.status(400).json({ error: 'El producto a buscar es obligatorio' });
       return;
@@ -826,6 +826,9 @@ app.post('/api/procurement/requests', requireAuth, (req: Request, res: Response)
       product_query,
       quantity,
       target_budget,
+      shipping_cost,
+      margin_pct,
+      idempresa,
       source,
       agent_profile,
     });
@@ -835,12 +838,18 @@ app.post('/api/procurement/requests', requireAuth, (req: Request, res: Response)
   }
 });
 
-app.post('/api/procurement/requests/:id/approve', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  const updated = decideProcurementRequest(
+app.post('/api/procurement/requests/:id/approve', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const updated = await decideProcurementRequest(
     req.params.id,
     'approved',
     req.authUser?.username || 'admin',
-    String(req.body?.selected_product_url || '')
+    {
+      selected_product_url: String(req.body?.selected_product_url || ''),
+      shipping_cost: req.body?.shipping_cost !== undefined ? Number(req.body.shipping_cost) : undefined,
+      margin_pct: req.body?.margin_pct !== undefined ? Number(req.body.margin_pct) : undefined,
+      idempresa: req.body?.idempresa !== undefined ? Number(req.body.idempresa) : undefined,
+      send_to_erp: Boolean(req.body?.send_to_erp),
+    }
   );
   if (!updated) {
     res.status(404).json({ error: 'Solicitud no encontrada' });
@@ -849,8 +858,8 @@ app.post('/api/procurement/requests/:id/approve', requireAuth, (req: Authenticat
   res.json({ success: true, request: updated });
 });
 
-app.post('/api/procurement/requests/:id/reject', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  const updated = decideProcurementRequest(req.params.id, 'rejected', req.authUser?.username || 'admin');
+app.post('/api/procurement/requests/:id/reject', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const updated = await decideProcurementRequest(req.params.id, 'rejected', req.authUser?.username || 'admin');
   if (!updated) {
     res.status(404).json({ error: 'Solicitud no encontrada' });
     return;

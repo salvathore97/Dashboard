@@ -12,25 +12,35 @@ import {
   Clock,
   Sparkles,
   Award,
+  TrendingDown,
+  TrendingUp,
+  Send,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { apiFetch } from '../../utils/api';
 
 export const ProcurementView: React.FC = () => {
   const [requests, setRequests] = useState<any[]>([]);
-  const [erp, setErp] = useState<{ configured: boolean; products: any[]; error?: string }>({
+  const [erp, setErp] = useState<{ configured: boolean; products: any[]; empresas?: any[]; error?: string }>({
     configured: false,
     products: [],
+    empresas: [],
   });
   const [apifyConfigured, setApifyConfigured] = useState(false);
   const [live, setLive] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [selectedUrls, setSelectedUrls] = useState<Record<string, string>>({});
+  const [editMargins, setEditMargins] = useState<Record<string, number>>({});
+  const [editShipping, setEditShipping] = useState<Record<string, number>>({});
+  const [editEmpresas, setEditEmpresas] = useState<Record<string, number>>({});
 
   // Form
   const [query, setQuery] = useState('');
   const [quantity, setQuantity] = useState(1);
   const [budget, setBudget] = useState('');
+  const [shippingCost, setShippingCost] = useState('0');
+  const [marginPct, setMarginPct] = useState('35');
+  const [idempresa, setIdempresa] = useState(1);
   const [source, setSource] = useState<'both' | 'amazon' | 'aliexpress'>('both');
   const [agent, setAgent] = useState<'marcos' | 'rodrigo'>('marcos');
   const [submitting, setSubmitting] = useState(false);
@@ -41,9 +51,12 @@ export const ProcurementView: React.FC = () => {
       if (res.ok) {
         const d = await res.json();
         setRequests(d.requests || []);
-        setErp(d.erp || { configured: false, products: [] });
+        setErp(d.erp || { configured: false, products: [], empresas: [] });
         setApifyConfigured(Boolean(d.apifyConfigured));
         setLive(d.live || null);
+        if (d.erp?.empresas?.length > 0 && idempresa === 1) {
+          setIdempresa(d.erp.empresas[0].idempresa);
+        }
       }
     } finally {
       setLoading(false);
@@ -72,6 +85,9 @@ export const ProcurementView: React.FC = () => {
           product_query: query.trim(),
           quantity,
           target_budget: Number(budget) || 0,
+          shipping_cost: Number(shippingCost) || 0,
+          margin_pct: Number(marginPct) || 35,
+          idempresa,
           source,
           agent_profile: agent,
         }),
@@ -86,14 +102,20 @@ export const ProcurementView: React.FC = () => {
     }
   };
 
-  const handleDecide = async (id: string, action: 'approve' | 'reject') => {
-    const res = await apiFetch(`/api/procurement/requests/${id}/${action}`, {
+  const handleDecide = async (r: any, action: 'approve' | 'reject', sendToErp = false) => {
+    const res = await apiFetch(`/api/procurement/requests/${r.id}/${action}`, {
       method: 'POST',
-      body: JSON.stringify({ selected_product_url: selectedUrls[id] || '' }),
+      body: JSON.stringify({
+        selected_product_url: selectedUrls[r.id] || r.selected_product_url || '',
+        shipping_cost: editShipping[r.id] ?? r.shipping_cost ?? 0,
+        margin_pct: editMargins[r.id] ?? r.margin_pct ?? 35,
+        idempresa: editEmpresas[r.id] ?? r.idempresa ?? 1,
+        send_to_erp: sendToErp,
+      }),
     });
     if (res.ok) {
       const d = await res.json();
-      setRequests((prev) => prev.map((r) => (r.id === id ? d.request : r)));
+      setRequests((prev) => prev.map((item) => (item.id === r.id ? d.request : item)));
     }
   };
 
@@ -115,7 +137,7 @@ export const ProcurementView: React.FC = () => {
               <span>Compras (Amazon & AliExpress) + ERP</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tus agentes <strong>@marcos</strong> y <strong>@rodrigo</strong> buscan con <strong>Apify</strong>, comparan precios y esperan tu aprobación.
+              Cotiza con <strong>Apify</strong>, calcula costo + envío + margen, compara historial de precios y envía la orden al <strong>ERP InsForge</strong>.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -166,29 +188,29 @@ export const ProcurementView: React.FC = () => {
                 : 'bg-slate-100 text-slate-600 border-slate-200'
             }`}
           >
-            ERP Facturación: {erp.configured ? `● Conectado (${erp.products.length} prod.)` : '○ Opcional en Bóveda'}
+            ERP Facturación: {erp.configured ? `● Conectado (${erp.products.length} prod.)` : '○ Conectar en Bóveda'}
           </span>
         </div>
       </div>
 
-      {/* Quick ERP Products Suggestions if connected */}
+      {/* Quick ERP Low-Stock Products Suggestions */}
       {erp.configured && erp.products.length > 0 && (
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-800 mb-2">
             <Database className="w-4 h-4 text-teal-600" />
-            <span>Productos desde tu ERP (clic para cotizar reposición):</span>
+            <span>Productos con menor stock en tu ERP (clic para cotizar):</span>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {erp.products.slice(0, 12).map((p: any, idx: number) => {
-              const pName = p.nombre || p.descripcion || p.name || `Producto #${idx + 1}`;
+              const pName = p.descripcion || p.nombre || p.name || `Producto #${idx + 1}`;
               return (
                 <button
-                  key={p.id || idx}
+                  key={p.idproducto || idx}
                   type="button"
                   onClick={() => setQuery(String(pName))}
                   className="px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-[11px] font-medium text-slate-700 cursor-pointer"
                 >
-                  + {pName}
+                  + {pName} {p.stockfis !== undefined ? `(stock: ${p.stockfis})` : ''}
                 </button>
               );
             })}
@@ -202,56 +224,94 @@ export const ProcurementView: React.FC = () => {
           <Search className="w-4 h-4 text-emerald-600" />
           <span>Solicitar Búsqueda y Cotización</span>
         </h3>
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-6 gap-2.5 text-xs">
-          <input
-            type="text"
-            required
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Producto (ej. Toner HP 85A, Impresora Térmica 80mm)..."
-            className="sm:col-span-2 px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl"
-          />
-          <input
-            type="number"
-            min={1}
-            value={quantity}
-            onChange={(e) => setQuantity(Number(e.target.value))}
-            placeholder="Cant."
-            className="px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono"
-          />
-          <input
-            type="number"
-            min={0}
-            step="0.01"
-            value={budget}
-            onChange={(e) => setBudget(e.target.value)}
-            placeholder="Presupuesto $"
-            className="px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono"
-          />
-          <select
-            value={source}
-            onChange={(e) => setSource(e.target.value as any)}
-            className="px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-semibold"
-          >
-            <option value="both">Amazon + AliExpress</option>
-            <option value="amazon">Solo Amazon</option>
-            <option value="aliexpress">Solo AliExpress</option>
-          </select>
-          <div className="flex gap-2">
+        <form onSubmit={handleSubmit} className="space-y-2.5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-6 gap-2.5">
+            <input
+              type="text"
+              required
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Producto (ej. Toner HP 85A, Impresora Térmica)..."
+              className="sm:col-span-2 px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl"
+            />
+            <input
+              type="number"
+              min={1}
+              value={quantity}
+              onChange={(e) => setQuantity(Number(e.target.value))}
+              placeholder="Cant."
+              title="Cantidad"
+              className="px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono"
+            />
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              value={shippingCost}
+              onChange={(e) => setShippingCost(e.target.value)}
+              placeholder="Envío $"
+              title="Costo de envío estimado ($)"
+              className="px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono"
+            />
+            <input
+              type="number"
+              min={0}
+              max={500}
+              value={marginPct}
+              onChange={(e) => setMarginPct(e.target.value)}
+              placeholder="Margen %"
+              title="Margen de ganancia (%)"
+              className="px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono"
+            />
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              value={budget}
+              onChange={(e) => setBudget(e.target.value)}
+              placeholder="Tope $"
+              title="Presupuesto máximo ($)"
+              className="px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              value={source}
+              onChange={(e) => setSource(e.target.value as any)}
+              className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-semibold"
+            >
+              <option value="both">Amazon + AliExpress</option>
+              <option value="amazon">Solo Amazon</option>
+              <option value="aliexpress">Solo AliExpress</option>
+            </select>
             <select
               value={agent}
               onChange={(e) => setAgent(e.target.value as any)}
-              className="px-2.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-semibold"
+              className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-semibold"
             >
-              <option value="marcos">@marcos</option>
-              <option value="rodrigo">@rodrigo</option>
+              <option value="marcos">@marcos (Compras)</option>
+              <option value="rodrigo">@rodrigo (Benchmarking)</option>
             </select>
+            {erp.empresas && erp.empresas.length > 0 && (
+              <select
+                value={idempresa}
+                onChange={(e) => setIdempresa(Number(e.target.value))}
+                className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-semibold"
+              >
+                {erp.empresas.map((emp: any) => (
+                  <option key={emp.idempresa} value={emp.idempresa}>
+                    Empresa ERP: {emp.nombre}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="submit"
               disabled={submitting}
-              className="flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer disabled:opacity-50"
+              className="ml-auto px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer disabled:opacity-50"
             >
-              {submitting ? '...' : 'Buscar'}
+              {submitting ? 'Lanzando...' : 'Buscar y Cotizar'}
             </button>
           </div>
         </form>
@@ -272,7 +332,6 @@ export const ProcurementView: React.FC = () => {
               items = [];
             }
 
-            // Determine lowest numeric price item for "Mejor Precio" badge
             let bestUrl = '';
             let minPrice = Infinity;
             for (const it of items) {
@@ -288,13 +347,36 @@ export const ProcurementView: React.FC = () => {
             const isApproved = r.status === 'approved';
             const step = r.current_step || 'apify';
             const activeSelectedUrl = selectedUrls[r.id] || r.selected_product_url || bestUrl;
+            const selectedItem = items.find((i) => i.url === activeSelectedUrl) || items[0] || null;
+            const selectedUnitPrice = selectedItem
+              ? Number(String(selectedItem.price || '').replace(/[^0-9.]/g, '')) || 0
+              : 0;
+
+            const qty = Math.max(1, Number(r.quantity) || 1);
+            const curShipping = editShipping[r.id] ?? Number(r.shipping_cost || 0);
+            const curMargin = editMargins[r.id] ?? Number(r.margin_pct ?? 35);
+            const curEmpresa = editEmpresas[r.id] ?? Number(r.idempresa ?? 1);
+
+            const unitWithShipping = selectedUnitPrice > 0 ? selectedUnitPrice + curShipping / qty : 0;
+            const totalOrderCost = unitWithShipping * qty;
+            const suggestedSalePrice = unitWithShipping * (1 + curMargin / 100);
+            const estimatedProfit = (suggestedSalePrice - unitWithShipping) * qty;
+
+            // Price history comparison (compare current minPrice vs older recorded entries)
+            const historyList: any[] = Array.isArray(r.price_history) ? r.price_history : [];
+            const olderPrices = historyList.filter(
+              (h) => new Date(h.recorded_at).getTime() < new Date(r.created_at).getTime()
+            );
+            const prevBestPrice = olderPrices.length > 0 ? Number(olderPrices[0].unit_price) : null;
+            const priceDiff =
+              prevBestPrice !== null && minPrice < Infinity ? Number((minPrice - prevBestPrice).toFixed(2)) : null;
 
             return (
               <motion.div
                 key={r.id}
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                className={`bg-white rounded-2xl border p-4 sm:p-5 shadow-xs space-y-3.5 ${
+                className={`bg-white rounded-2xl border p-4 sm:p-5 shadow-xs space-y-4 ${
                   isPending
                     ? 'border-amber-400 ring-2 ring-amber-400/20'
                     : isSearching
@@ -317,11 +399,28 @@ export const ProcurementView: React.FC = () => {
                       )}
                     </div>
                     <h4 className="font-bold text-sm text-slate-900">
-                      {r.product_query} <span className="text-slate-500 font-mono text-xs">(x{r.quantity})</span>
+                      {r.product_query} <span className="text-slate-500 font-mono text-xs">(x{qty})</span>
                     </h4>
+                    {priceDiff !== null && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                          priceDiff <= 0
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-rose-50 text-rose-700 border border-rose-200'
+                        }`}
+                      >
+                        {priceDiff <= 0 ? <TrendingDown className="w-3 h-3" /> : <TrendingUp className="w-3 h-3" />}
+                        {priceDiff <= 0 ? `-$${Math.abs(priceDiff)} vs historial` : `+$${priceDiff} vs historial`}
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2">
+                    {r.erp_order_code && (
+                      <span className="px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-teal-50 text-teal-800 border border-teal-200">
+                        ERP: {r.erp_order_code}
+                      </span>
+                    )}
                     <span
                       className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono font-bold ${
                         isSearching
@@ -357,22 +456,18 @@ export const ProcurementView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Animated Live Agent Pipeline when searching */}
+                {/* Animated Live Agent Pipeline */}
                 {isSearching && (
                   <div className="p-4 rounded-xl bg-gradient-to-r from-purple-50 via-white to-emerald-50 border border-purple-200 space-y-3">
                     <div className="flex items-center justify-between text-xs font-mono">
                       <span className="font-bold text-purple-900 flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-purple-600 animate-spin" />
-                        <span>
-                          @{r.agent_profile} está trabajando en tiempo real...
-                        </span>
+                        <span>@{r.agent_profile} está trabajando en tiempo real...</span>
                       </span>
                       <span className="text-[11px] text-slate-500">
                         {step === 'apify' ? 'Paso 1/2' : 'Paso 2/2'}
                       </span>
                     </div>
-
-                    {/* Progress bar */}
                     <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
                       <motion.div
                         className="h-full bg-gradient-to-r from-purple-500 to-emerald-500"
@@ -381,7 +476,6 @@ export const ProcurementView: React.FC = () => {
                         transition={{ duration: 0.8 }}
                       />
                     </div>
-
                     <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
                       <div className={`p-2 rounded-lg border ${step === 'apify' ? 'bg-white border-purple-300 text-purple-900 font-bold' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
                         1. Apify ({r.source})
@@ -390,13 +484,13 @@ export const ProcurementView: React.FC = () => {
                         2. Análisis @{r.agent_profile}
                       </div>
                       <div className="p-2 rounded-lg border bg-slate-50 border-slate-200 text-slate-400">
-                        3. Aprobación
+                        3. Aprobación & ERP
                       </div>
                     </div>
                   </div>
                 )}
 
-                {/* Scraped Products Grid (Selectable + Best Price Badge) */}
+                {/* Scraped Products Grid */}
                 {items.length > 0 && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {items.map((it, idx) => {
@@ -453,23 +547,113 @@ export const ProcurementView: React.FC = () => {
                   </div>
                 )}
 
+                {/* Cost + Shipping + Margin Calculator */}
+                {selectedUnitPrice > 0 && (
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2 text-xs">
+                      <span className="font-bold text-slate-800">
+                        Comparativa de Costo, Envío y Margen ERP
+                      </span>
+                      {isPending && (
+                        <div className="flex items-center gap-2 flex-wrap font-mono">
+                          <label className="flex items-center gap-1 text-[11px]">
+                            Envío $:
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              value={curShipping}
+                              onChange={(e) =>
+                                setEditShipping((prev) => ({ ...prev, [r.id]: Number(e.target.value) || 0 }))
+                              }
+                              className="w-16 px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs"
+                            />
+                          </label>
+                          <label className="flex items-center gap-1 text-[11px]">
+                            Margen %:
+                            <input
+                              type="number"
+                              min={0}
+                              max={500}
+                              value={curMargin}
+                              onChange={(e) =>
+                                setEditMargins((prev) => ({ ...prev, [r.id]: Number(e.target.value) || 0 }))
+                              }
+                              className="w-16 px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs"
+                            />
+                          </label>
+                          {erp.empresas && erp.empresas.length > 0 && (
+                            <select
+                              value={curEmpresa}
+                              onChange={(e) =>
+                                setEditEmpresas((prev) => ({ ...prev, [r.id]: Number(e.target.value) }))
+                              }
+                              className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-[11px] font-sans font-semibold"
+                            >
+                              {erp.empresas.map((emp: any) => (
+                                <option key={emp.idempresa} value={emp.idempresa}>
+                                  {emp.nombre}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">Costo Unit. (+Envío)</span>
+                        <span className="font-bold text-slate-900">${unitWithShipping.toFixed(2)}</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-[10px] text-slate-500 block">Total Orden (x{qty})</span>
+                        <span className="font-bold text-slate-900">${totalOrderCost.toFixed(2)}</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
+                        <span className="text-[10px] text-emerald-700 block">Venta ERP (+{curMargin}%)</span>
+                        <span className="font-bold text-emerald-800">${suggestedSalePrice.toFixed(2)}</span>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-sky-50 border border-sky-200">
+                        <span className="text-[10px] text-sky-700 block">Ganancia Est.</span>
+                        <span className="font-bold text-sky-800">${estimatedProfit.toFixed(2)}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {r.agent_recommendation && (
                   <div className="p-3.5 rounded-xl bg-slate-900 text-slate-100 text-xs whitespace-pre-wrap leading-relaxed max-h-60 overflow-y-auto">
                     {r.agent_recommendation}
                   </div>
                 )}
 
+                {r.erp_sync_status && (
+                  <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 font-medium">
+                    {r.erp_sync_status}
+                  </div>
+                )}
+
                 {isPending && (
-                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {erp.configured && (
+                      <button
+                        onClick={() => handleDecide(r, 'approve', true)}
+                        className="flex-1 min-w-[180px] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                      >
+                        <Send className="w-4 h-4" />
+                        <span>Aprobar & Enviar al ERP</span>
+                      </button>
+                    )}
                     <button
-                      onClick={() => handleDecide(r.id, 'approve')}
-                      className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                      onClick={() => handleDecide(r, 'approve', false)}
+                      className="flex-1 min-w-[140px] py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>Aprobar Compra Seleccionada</span>
+                      <span>Solo Aprobar</span>
                     </button>
                     <button
-                      onClick={() => handleDecide(r.id, 'reject')}
+                      onClick={() => handleDecide(r, 'reject', false)}
                       className="py-2.5 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <XCircle className="w-4 h-4" />

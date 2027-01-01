@@ -261,6 +261,38 @@ export const migrations: Migration[] = [
       addColIfMissing('procurement_requests', 'selected_product_url', "TEXT DEFAULT ''");
     },
   },
+  {
+    version: 10,
+    name: '010_add_price_history_margin_and_erp_sync',
+    up: (db: SqlDatabase) => {
+      const addColIfMissing = (table: string, col: string, def: string) => {
+        const res = db.exec(`PRAGMA table_info(${table})`);
+        const exists = res[0]?.values?.some((row) => row[1] === col) ?? false;
+        if (!exists) {
+          db.run(`ALTER TABLE ${table} ADD COLUMN ${col} ${def};`);
+        }
+      };
+
+      addColIfMissing('procurement_requests', 'shipping_cost', 'REAL DEFAULT 0');
+      addColIfMissing('procurement_requests', 'margin_pct', 'REAL DEFAULT 35');
+      addColIfMissing('procurement_requests', 'idempresa', 'INTEGER DEFAULT 1');
+      addColIfMissing('procurement_requests', 'erp_order_code', "TEXT DEFAULT ''");
+      addColIfMissing('procurement_requests', 'erp_sync_status', "TEXT DEFAULT ''");
+
+      db.run(`
+        CREATE TABLE IF NOT EXISTS price_history (
+          id TEXT PRIMARY KEY,
+          query_key TEXT NOT NULL,
+          product_title TEXT NOT NULL,
+          source TEXT NOT NULL,
+          unit_price REAL NOT NULL,
+          url TEXT DEFAULT '',
+          recorded_at TEXT NOT NULL
+        );
+      `);
+      db.run(`CREATE INDEX IF NOT EXISTS idx_price_history_query_key ON price_history(query_key);`);
+    },
+  },
 ];
 
 /**

@@ -11,21 +11,77 @@ export interface ScrapedProduct {
   url: string;
 }
 
+export interface PriceHistoryEntry {
+  id: string;
+  query_key: string;
+  product_title: string;
+  source: string;
+  unit_price: number;
+  url: string;
+  recorded_at: string;
+}
+
 export interface ProcurementRecord {
   id: string;
   product_query: string;
   quantity: number;
   target_budget: number;
+  shipping_cost?: number;
+  margin_pct?: number;
+  idempresa?: number;
   source: string;
   agent_profile: string;
   status: string;
   current_step?: string;
   selected_product_url?: string;
+  erp_order_code?: string;
+  erp_sync_status?: string;
   results_json: string;
   agent_recommendation: string;
   approved_by: string;
   created_at: string;
   updated_at: string;
+  price_history?: PriceHistoryEntry[];
+}
+
+function parseNumericPrice(priceStr: string): number {
+  const num = Number(String(priceStr || '').replace(/[^0-9.]/g, ''));
+  return Number.isFinite(num) && num > 0 ? Number(num.toFixed(2)) : 0;
+}
+
+export function getPriceHistoryForQuery(query: string, limit = 15): PriceHistoryEntry[] {
+  const rawDb = db.getRawDb();
+  if (!rawDb) return [];
+  const key = query.trim().toLowerCase();
+  const stmt = rawDb.prepare(
+    `SELECT * FROM price_history WHERE query_key = ? ORDER BY recorded_at DESC LIMIT ?`
+  );
+  stmt.bind([key, limit]);
+  const list: PriceHistoryEntry[] = [];
+  while (stmt.step()) {
+    list.push(stmt.getAsObject() as unknown as PriceHistoryEntry);
+  }
+  stmt.free();
+  return list;
+}
+
+function recordPriceHistory(query: string, items: ScrapedProduct[]): void {
+  const rawDb = db.getRawDb();
+  if (!rawDb || items.length === 0) return;
+  const key = query.trim().toLowerCase();
+  const now = new Date().toISOString();
+
+  for (const it of items) {
+    const num = parseNumericPrice(it.price);
+    if (num <= 0) continue;
+    const id = `ph-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    rawDb.run(
+      `INSERT INTO price_history (id, query_key, product_title, source, unit_price, url, recorded_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [id, key, it.title.slice(0, 120), it.source, num, it.url, now]
+    );
+  }
+  db.persist();
 }
 
 export function listProcurementRequests(): ProcurementRecord[] {
@@ -34,7 +90,9 @@ export function listProcurementRequests(): ProcurementRecord[] {
   const stmt = rawDb.prepare(`SELECT * FROM procurement_requests ORDER BY created_at DESC LIMIT 50`);
   const list: ProcurementRecord[] = [];
   while (stmt.step()) {
-    list.push(stmt.getAsObject() as unknown as ProcurementRecord);
+    const row = stmt.getAsObject() as unknown as ProcurementRecord;
+    row.price_history = getPriceHistoryForQuery(row.product_query, 10);
+    list.push(row);
   }
   stmt.free();
   return list;
@@ -48,6 +106,7 @@ export function getProcurementRequest(id: string): ProcurementRecord | null {
   let row: ProcurementRecord | null = null;
   if (stmt.step()) {
     row = stmt.getAsObject() as unknown as ProcurementRecord;
+    row.price_history = getPriceHistoryForQuery(row.product_query, 10);
   }
   stmt.free();
   return row;
@@ -73,7 +132,7 @@ async function runApifyActor(actorId: string, token: string, input: any): Promis
     return { items: Array.isArray(data) ? data : [] };
   } catch (err: any) {
     clearTimeout(timeoutId);
-    return { items: [], error: err?.name === 'AbortError' ? 'Apify timeout (>45s)' : err?.message };
+    return { items: [], error: err?.name === 'AbortError' ? 'Apify timeout (>65s)' : err?.message };
   }
 }
 
@@ -86,7 +145,6 @@ export async function searchProductsViaApify(
     return { items: [], apifyConfigured: false };
   }
 
-  // Optional custom actor IDs stored in conn.model as "amazonActor|aliexpressActor"
   const [customAmazon, customAli] = (apifyConn.model || '').split('|').map((s) => s.trim());
   const amazonActor = customAmazon || 'junglee~free-amazon-product-scraper';
   const aliActor = customAli || 'epctex~aliexpress-scraper';
@@ -151,6 +209,9 @@ export function createProcurementRequest(input: {
   product_query: string;
   quantity?: number;
   target_budget?: number;
+  shipping_cost?: number;
+  margin_pct?: number;
+  idempresa?: number;
   source?: 'amazon' | 'aliexpress' | 'both';
   agent_profile?: string;
 }): ProcurementRecord {
@@ -161,13 +222,16 @@ export function createProcurementRequest(input: {
 
   rawDb.run(
     `INSERT INTO procurement_requests (
-      id, product_query, quantity, target_budget, source, agent_profile, status, current_step, results_json, agent_recommendation, approved_by, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, 'searching', 'apify', '[]', '', '', ?, ?)`,
+      id, product_query, quantity, target_budget, shipping_cost, margin_pct, idempresa, source, agent_profile, status, current_step, results_json, agent_recommendation, approved_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', 'apify', '[]', '', '', ?, ?)`,
     [
       id,
       input.product_query.trim(),
       Number(input.quantity) || 1,
       Number(input.target_budget) || 0,
+      Number(input.shipping_cost) || 0,
+      input.margin_pct !== undefined ? Number(input.margin_pct) : 35,
+      Number(input.idempresa) || 1,
       input.source || 'both',
       (input.agent_profile || 'marcos').trim(),
       now,
@@ -187,12 +251,15 @@ async function processProcurementInBackground(id: string) {
   if (!req) return;
 
   try {
+    const previousHistory = getPriceHistoryForQuery(req.product_query, 5);
     const { items, apifyConfigured } = await searchProductsViaApify(
       req.product_query,
       (req.source as any) || 'both'
     );
 
-    // Move to Hermes analysis step
+    // Record new prices into price_history
+    recordPriceHistory(req.product_query, items);
+
     rawDb.run(
       `UPDATE procurement_requests SET current_step = 'hermes', results_json = ?, updated_at = ? WHERE id = ?`,
       [JSON.stringify(items), new Date().toISOString(), id]
@@ -206,31 +273,46 @@ async function processProcurementInBackground(id: string) {
         ? 'Apify no devolvió resultados directos para esta búsqueda.'
         : 'Apify aún no está configurado en Bóveda & Conexiones.';
 
+    const shipping = Number(req.shipping_cost) || 0;
+    const margin = Number(req.margin_pct) || 35;
+
     const prompt = `Eres el especialista de compras (@${req.agent_profile}).
 Necesidad de compra:
 - Producto: ${req.product_query}
 - Cantidad: ${req.quantity}
+- Envío estimado: $${shipping}
+- Margen objetivo de reventa: ${margin}%
 - Presupuesto objetivo: ${req.target_budget > 0 ? `$${req.target_budget}` : 'Sin límite definido'}
-- Tiendas consultadas: ${req.source}
+- Historial previo encontrado: ${previousHistory.length > 0 ? `Sí (último registro: $${previousHistory[0].unit_price})` : 'Primera búsqueda'}
 
 Resultados encontrados en Apify:
 ${itemsSummary}
 
-Analiza costo unitario vs total, tiempo de envío estimado (Amazon vs AliExpress), y recomienda la mejor opción para aprobar e ingresar al ERP de Facturación.`;
+Analiza costo unitario + envío, precio sugerido de venta con ${margin}% de margen y recomienda la mejor opción para aprobar e ingresar al ERP de Facturación.`;
 
     let { reply, provider } = await generateHermesReply([], prompt, req.agent_profile);
     if (provider === 'deterministic-fallback' || reply.includes('Launchpad AI listo')) {
       const priced = items
-        .map((it) => ({ ...it, numPrice: Number(String(it.price).replace(/[^0-9.]/g, '')) }))
-        .filter((it) => Number.isFinite(it.numPrice) && it.numPrice > 0)
+        .map((it) => ({ ...it, numPrice: parseNumericPrice(it.price) }))
+        .filter((it) => it.numPrice > 0)
         .sort((a, b) => a.numPrice - b.numPrice);
       const best = priced[0];
-      reply = best
-        ? `Análisis de @${req.agent_profile} (${items.length} opciones encontradas):\n• Mejor precio: ${best.title} (${best.price}, ★ ${best.rating})\n• Total estimado x${req.quantity}: $${(best.numPrice * req.quantity).toFixed(2)}\n• Listo para aprobar e ingresar al ERP.`
-        : `Análisis de @${req.agent_profile}: Se encontraron ${items.length} opciones para "${req.product_query}". Revisa los enlaces arriba y aprueba la compra.`;
+      if (best) {
+        const unitWithShip = best.numPrice + shipping / Math.max(1, req.quantity);
+        const suggestedSale = unitWithShip * (1 + margin / 100);
+        const histNote =
+          previousHistory.length > 0
+            ? `\n• Comparativa histórica: último precio $${previousHistory[0].unit_price.toFixed(2)} (${
+                best.numPrice <= previousHistory[0].unit_price ? 'más barato o igual hoy' : 'más caro hoy'
+              })`
+            : '';
+        reply = `Análisis de @${req.agent_profile} (${items.length} opciones encontradas):\n• Mejor precio: ${best.title} (${best.price}, ★ ${best.rating})\n• Costo unitario (con envío): $${unitWithShip.toFixed(2)} · Total x${req.quantity}: $${(unitWithShip * req.quantity).toFixed(2)}\n• Precio sugerido de venta (+${margin}%): $${suggestedSale.toFixed(2)}${histNote}\n• Listo para aprobar y enviar al ERP.`;
+      } else {
+        reply = `Análisis de @${req.agent_profile}: Se encontraron ${items.length} opciones para "${req.product_query}". Revisa los enlaces arriba y aprueba la compra.`;
+      }
     }
-    const now = new Date().toISOString();
 
+    const now = new Date().toISOString();
     rawDb.run(
       `UPDATE procurement_requests SET status = 'pending_approval', current_step = 'done', results_json = ?, agent_recommendation = ?, updated_at = ? WHERE id = ?`,
       [JSON.stringify(items), reply, now, id]
@@ -246,26 +328,169 @@ Analiza costo unitario vs total, tiempo de envío estimado (Amazon vs AliExpress
   }
 }
 
-export function decideProcurementRequest(
+async function sendApprovedPurchaseToErp(
+  req: ProcurementRecord,
+  selectedItem: ScrapedProduct | null,
+  shippingCost: number,
+  marginPct: number,
+  idempresa: number
+): Promise<{ ok: boolean; orderCode?: string; message: string }> {
+  const erpConn = getDecryptedConnectionsByType('erp_insforge')[0];
+  if (!erpConn || !erpConn.base_url || !erpConn.secret) {
+    return { ok: false, message: 'ERP InsForge no configurado en Bóveda' };
+  }
+
+  const unitBase = selectedItem ? parseNumericPrice(selectedItem.price) : 0;
+  const qty = Math.max(1, Number(req.quantity) || 1);
+  const unitWithShip = Number((unitBase + shippingCost / qty).toFixed(2));
+  const subtotal = Number((unitWithShip * qty).toFixed(2));
+  const salePrice = Number((unitWithShip * (1 + marginPct / 100)).toFixed(2));
+  const orderCode = `OC-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
+  const today = new Date().toISOString().slice(0, 10);
+  const prodDesc = (selectedItem?.title || req.product_query).slice(0, 180);
+
+  try {
+    // 1. Insert Purchase Order into public.ordenes_compra
+    const orderRes = await fetch(`${erpConn.base_url}/api/database/records/ordenes_compra`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: erpConn.secret,
+        Authorization: `Bearer ${erpConn.secret}`,
+        Prefer: 'return=representation',
+      },
+      body: JSON.stringify([
+        {
+          codigo: orderCode,
+          descripcion: `Compra Launchpad: ${prodDesc}`,
+          subtotal,
+          itbis: 0,
+          total: subtotal,
+          moneda: 'USD',
+          estado: 'aprobada',
+          fecha_emision: today,
+          detalles: {
+            origen: 'Launchpad Compras & Apify',
+            idempresa,
+            items: [
+              {
+                item: 1,
+                cant: qty,
+                unidad: 'Und',
+                descripcion: prodDesc,
+                precio_unit: unitWithShip,
+                total: subtotal,
+                url: selectedItem?.url || '',
+              },
+            ],
+          },
+        },
+      ]),
+    });
+
+    if (!orderRes.ok) {
+      const errTxt = await orderRes.text().catch(() => '');
+      return { ok: false, message: `Error creando orden en ERP (${orderRes.status}): ${errTxt.slice(0, 120)}` };
+    }
+
+    // 2. Insert Product into salvathorefactos.productos (multi-tenant by idempresa)
+    const refCode = `CMP-${String(Date.now()).slice(-6)}`;
+    const prodRes = await fetch(`${erpConn.base_url}/api/database/records/productos`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: erpConn.secret,
+        Authorization: `Bearer ${erpConn.secret}`,
+        'Content-Profile': 'salvathorefactos',
+        Prefer: 'return=representation',
+      },
+      body: JSON.stringify([
+        {
+          referencia: refCode,
+          descripcion: prodDesc,
+          coste: unitWithShip,
+          precio: salePrice,
+          stockfis: qty,
+          codimpuesto: 'EXENTO',
+          sevende: true,
+          secompra: true,
+          es_servicio: false,
+          disponible: true,
+          fechaalta: today,
+          idempresa,
+          observaciones: `Orden ${orderCode} (${selectedItem?.source || 'apify'}): ${selectedItem?.url || ''}`,
+        },
+      ]),
+    });
+
+    if (!prodRes.ok) {
+      const errTxt = await prodRes.text().catch(() => '');
+      return {
+        ok: true,
+        orderCode,
+        message: `Orden ${orderCode} creada en ERP, pero no se pudo insertar producto (${prodRes.status}): ${errTxt.slice(0, 100)}`,
+      };
+    }
+
+    return {
+      ok: true,
+      orderCode,
+      message: `Orden ${orderCode} y producto ${refCode} creados en ERP (Empresa #${idempresa}, Venta $${salePrice.toFixed(2)}).`,
+    };
+  } catch (err: any) {
+    return { ok: false, message: err?.message || 'Error enviando al ERP' };
+  }
+}
+
+export async function decideProcurementRequest(
   id: string,
   decision: 'approved' | 'rejected',
   username: string,
-  selectedProductUrl = ''
-): ProcurementRecord | null {
+  opts?: {
+    selected_product_url?: string;
+    shipping_cost?: number;
+    margin_pct?: number;
+    idempresa?: number;
+    send_to_erp?: boolean;
+  }
+): Promise<ProcurementRecord | null> {
   const rawDb = db.getRawDb();
   if (!rawDb) return null;
   const existing = getProcurementRequest(id);
   if (!existing) return null;
 
+  const selectedUrl = opts?.selected_product_url || existing.selected_product_url || '';
+  const shippingCost = opts?.shipping_cost !== undefined ? Number(opts.shipping_cost) : (Number(existing.shipping_cost) || 0);
+  const marginPct = opts?.margin_pct !== undefined ? Number(opts.margin_pct) : (Number(existing.margin_pct) || 35);
+  const idempresa = opts?.idempresa !== undefined ? Number(opts.idempresa) : (Number(existing.idempresa) || 1);
+
+  let erpOrderCode = existing.erp_order_code || '';
+  let erpSyncStatus = existing.erp_sync_status || '';
+
+  if (decision === 'approved' && opts?.send_to_erp) {
+    let items: ScrapedProduct[] = [];
+    try {
+      items = JSON.parse(existing.results_json || '[]');
+    } catch {
+      items = [];
+    }
+    const matched = items.find((i) => i.url === selectedUrl) || items[0] || null;
+    const erpRes = await sendApprovedPurchaseToErp(existing, matched, shippingCost, marginPct, idempresa);
+    erpOrderCode = erpRes.orderCode || erpOrderCode;
+    erpSyncStatus = erpRes.message;
+  }
+
   const now = new Date().toISOString();
   rawDb.run(
-    `UPDATE procurement_requests SET status = ?, approved_by = ?, selected_product_url = ?, updated_at = ? WHERE id = ?`,
-    [decision, username, selectedProductUrl, now, id]
+    `UPDATE procurement_requests
+     SET status = ?, approved_by = ?, selected_product_url = ?, shipping_cost = ?, margin_pct = ?, idempresa = ?, erp_order_code = ?, erp_sync_status = ?, updated_at = ?
+     WHERE id = ?`,
+    [decision, username, selectedUrl, shippingCost, marginPct, idempresa, erpOrderCode, erpSyncStatus, now, id]
   );
   db.persist();
   db.logAudit(
     decision === 'approved' ? 'PROCUREMENT_APPROVED' : 'PROCUREMENT_REJECTED',
-    `${username} ${decision === 'approved' ? 'aprobó' : 'rechazó'} compra: "${existing.product_query}" (x${existing.quantity})`
+    `${username} ${decision === 'approved' ? 'aprobó' : 'rechazó'} compra "${existing.product_query}" (x${existing.quantity})${erpOrderCode ? ` · ERP ${erpOrderCode}` : ''}`
   );
   return getProcurementRequest(id);
 }
@@ -281,28 +506,37 @@ export function deleteProcurementRequest(id: string): boolean {
 export async function fetchErpLowStockProducts() {
   const erpConn = getDecryptedConnectionsByType('erp_insforge')[0];
   if (!erpConn || !erpConn.base_url || !erpConn.secret) {
-    return { configured: false, products: [] };
+    return { configured: false, products: [], empresas: [] };
   }
 
   try {
     const controller = new AbortController();
     const t = setTimeout(() => controller.abort(), 7000);
-    // Query salvathorefactos.producto ordered by stock/existencia ascending
-    const res = await fetch(`${erpConn.base_url}/rest/v1/producto?select=*&limit=20`, {
-      signal: controller.signal,
-      headers: {
-        apikey: erpConn.secret,
-        Authorization: `Bearer ${erpConn.secret}`,
-        'Accept-Profile': 'salvathorefactos',
-      },
-    });
+    const headers = {
+      apikey: erpConn.secret,
+      Authorization: `Bearer ${erpConn.secret}`,
+      'Accept-Profile': 'salvathorefactos',
+    };
+    const [prodRes, empRes] = await Promise.all([
+      fetch(`${erpConn.base_url}/api/database/records/productos?select=idproducto,referencia,descripcion,precio,coste,stockfis,idempresa&order=stockfis.asc&limit=20`, {
+        signal: controller.signal,
+        headers,
+      }),
+      fetch(`${erpConn.base_url}/api/database/records/empresas?select=idempresa,nombre`, {
+        signal: controller.signal,
+        headers,
+      }),
+    ]);
     clearTimeout(t);
-    if (!res.ok) {
-      return { configured: true, products: [], error: `ERP HTTP ${res.status}` };
-    }
-    const data = await res.json().catch(() => []);
-    return { configured: true, products: Array.isArray(data) ? data : [] };
+
+    const products = prodRes.ok ? await prodRes.json().catch(() => []) : [];
+    const empresas = empRes.ok ? await empRes.json().catch(() => []) : [];
+    return {
+      configured: true,
+      products: Array.isArray(products) ? products : [],
+      empresas: Array.isArray(empresas) ? empresas : [],
+    };
   } catch (err: any) {
-    return { configured: true, products: [], error: err?.message || 'Error conectando al ERP' };
+    return { configured: true, products: [], empresas: [], error: err?.message || 'Error conectando al ERP' };
   }
 }
