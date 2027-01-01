@@ -29,10 +29,11 @@ import {
   MessageSquare,
   Server,
   ShoppingCart,
+  LogOut,
+  Grid,
 } from 'lucide-react';
 import { ServiceItem, FolderItem, CategoryItem, SystemStats, UserSession, SidebarTab } from './types';
 import { apiFetch, getStoredSession, setStoredSession, clearStoredSession } from './utils/api';
-import { Sidebar } from './components/Sidebar';
 import { CommandPalette } from './components/CommandPalette';
 import { StatsOverview } from './components/StatsOverview';
 import { ServiceCard } from './components/ServiceCard';
@@ -47,6 +48,8 @@ import { ConnectionsView } from './components/views/ConnectionsView';
 import { CrmView } from './components/views/CrmView';
 import { AgentsView } from './components/views/AgentsView';
 import { ProcurementView } from './components/views/ProcurementView';
+import { AppLauncherView } from './components/views/AppLauncherView';
+import { DepartmentView } from './components/views/DepartmentView';
 import { AddServiceModal } from './components/AddServiceModal';
 import { FolderModal } from './components/FolderModal';
 import { ProgramDetailModal } from './components/ProgramDetailModal';
@@ -66,7 +69,7 @@ const DEFAULT_STATS: SystemStats = {
 export default function App() {
   const [user, setUser] = useState<UserSession | null>(() => getStoredSession());
 
-  const [currentTab, setCurrentTab] = useState<SidebarTab>('launchpad');
+  const [currentTab, setCurrentTab] = useState<SidebarTab>('home');
   const [services, setServices] = useState<ServiceItem[]>([]);
   const [folders, setFolders] = useState<FolderItem[]>([]);
   const [categoriesMaster, setCategoriesMaster] = useState<CategoryItem[]>([]);
@@ -422,62 +425,35 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex selection:bg-emerald-500/20 selection:text-emerald-900">
-      {/* Sidebar Desktop */}
-      <div className="hidden md:block">
-        <Sidebar
-          currentTab={currentTab}
-          onSelectTab={setCurrentTab}
-          user={user}
-          onLogout={handleLogout}
-          stats={stats}
-          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
-        />
-      </div>
-
-      {/* Mobile Drawer Sidebar */}
-      {isMobileSidebarOpen && (
-        <div className="fixed inset-0 z-50 md:hidden bg-slate-900/50 backdrop-blur-xs flex">
-          <div className="w-64 bg-white h-full">
-            <Sidebar
-              currentTab={currentTab}
-              onSelectTab={(tab) => {
-                setCurrentTab(tab);
-                setIsMobileSidebarOpen(false);
-              }}
-              user={user}
-              onLogout={handleLogout}
-              stats={stats}
-              onOpenCommandPalette={() => {
-                setIsMobileSidebarOpen(false);
-                setIsCommandPaletteOpen(true);
-              }}
-            />
-          </div>
-          <div
-            className="flex-1"
-            onClick={() => setIsMobileSidebarOpen(false)}
-          />
-        </div>
-      )}
-
-      {/* Main Content Area */}
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-slate-50 to-emerald-50/30 text-slate-900 flex selection:bg-emerald-500/20 selection:text-emerald-900">
+      {/* Main Content Area (Full-width Odoo-style) */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Header Bar */}
         <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-8 py-3 flex items-center justify-between gap-4 shadow-2xs">
           <div className="flex items-center gap-3">
             <button
-              onClick={() => setIsMobileSidebarOpen(true)}
-              className="md:hidden p-2 rounded-xl text-slate-600 hover:bg-slate-100"
+              onClick={() => setCurrentTab('home')}
+              title="Ver todos los módulos (Apps)"
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                currentTab === 'home'
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200'
+              }`}
             >
-              <Menu className="w-5 h-5" />
+              <Grid className="w-4 h-4" />
+              <span className="hidden sm:inline">Apps</span>
             </button>
             <div className="flex items-center gap-2">
               <span className="font-extrabold text-sm text-slate-900 uppercase font-mono tracking-wider">
+                {currentTab === 'home' && '🏢 Salvathore Group // Módulos'}
                 {currentTab === 'launchpad' && '🚀 Mis Programas'}
                 {currentTab === 'agents' && '🤖 Agentes & Aprobaciones'}
                 {currentTab === 'procurement' && '🛒 Compras & ERP'}
                 {currentTab === 'crm' && '💬 CRM Chatwoot'}
+                {currentTab === 'dept_sales' && '📈 Ventas'}
+                {currentTab === 'dept_admin' && '🏦 Administración & CFO'}
+                {currentTab === 'dept_commercial' && '💼 Comercial'}
+                {currentTab === 'dept_marketing' && '📣 Marketing & Blog'}
                 {currentTab === 'coolify' && '🖥️ Capacidad Coolify'}
                 {currentTab === 'connections' && '🔐 Bóveda & Conexiones'}
                 {currentTab === 'analytics' && '📊 Métricas & Uptime'}
@@ -548,11 +524,26 @@ export default function App() {
               <Bot className="w-4 h-4" />
               <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-purple-500 animate-pulse" />
             </button>
+
+            {/* User & Logout */}
+            <button
+              onClick={handleLogout}
+              title={`Cerrar sesión (${user.username})`}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200 text-xs font-semibold cursor-pointer"
+            >
+              <span className="hidden lg:inline font-mono">{user.username}</span>
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
           </div>
         </header>
 
         {/* Views Container */}
         <main className="flex-1 p-4 sm:p-8 pb-24 md:pb-8 max-w-7xl w-full mx-auto">
+          {/* TAB: ODOO-STYLE APP LAUNCHER */}
+          {currentTab === 'home' && (
+            <AppLauncherView stats={stats} onSelectTab={setCurrentTab} />
+          )}
+
           {/* TAB: LAUNCHPAD */}
           {currentTab === 'launchpad' && (
             <div className="space-y-6">
@@ -901,6 +892,18 @@ export default function App() {
           {/* TAB: PROCUREMENT & ERP */}
           {currentTab === 'procurement' && <ProcurementView />}
 
+          {/* TABS: COMPANY DEPARTMENTS */}
+          {(currentTab === 'dept_sales' ||
+            currentTab === 'dept_admin' ||
+            currentTab === 'dept_commercial' ||
+            currentTab === 'dept_marketing') && (
+            <DepartmentView
+              department={currentTab}
+              services={services}
+              onNavigateTab={setCurrentTab}
+            />
+          )}
+
           {/* TAB: CRM CHATWOOT */}
           {currentTab === 'crm' && <CrmView />}
 
@@ -1005,11 +1008,11 @@ export default function App() {
       {/* Mobile Bottom Navigation Bar */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-1.5 flex items-center justify-around shadow-lg">
         {[
+          { id: 'home' as SidebarTab, label: 'Apps', icon: Grid },
           { id: 'launchpad' as SidebarTab, label: 'Programas', icon: Rocket },
           { id: 'agents' as SidebarTab, label: 'Agentes', icon: Users },
           { id: 'procurement' as SidebarTab, label: 'Compras', icon: ShoppingCart },
           { id: 'crm' as SidebarTab, label: 'CRM', icon: MessageSquare },
-          { id: 'coolify' as SidebarTab, label: 'Coolify', icon: Server },
         ].map((item) => {
           const Icon = item.icon;
           const active = currentTab === item.id;

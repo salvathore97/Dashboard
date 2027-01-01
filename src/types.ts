@@ -131,10 +131,15 @@ export interface InspectorResult {
 }
 
 export type SidebarTab =
+  | 'home'
   | 'launchpad'
   | 'agents'
   | 'procurement'
   | 'crm'
+  | 'dept_sales'
+  | 'dept_admin'
+  | 'dept_commercial'
+  | 'dept_marketing'
   | 'coolify'
   | 'connections'
   | 'analytics'
