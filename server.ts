@@ -40,6 +40,7 @@ import {
   getLocalHostTelemetry,
   validateCoolifyServer,
   deployCoolifyApp,
+  syncCoolifyAppsToDashboard,
 } from './server/coolify.js';
 
 dotenv.config();
@@ -599,12 +600,31 @@ app.post('/api/coolify/servers/:instanceId/validate', requireAuth, requireAdmin,
   }
 });
 
-app.post('/api/coolify/apps/:instanceId/:appUuid/deploy', requireAuth, requireAdmin, async (req: Request, res: Response) => {
+app.post('/api/coolify/apps/:instanceId/:appUuid/deploy', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const result = await deployCoolifyApp(req.params.instanceId, req.params.appUuid);
+    db.logAudit('COOLIFY_DEPLOY', `${req.authUser?.username} desplegó app ${req.params.appUuid} en ${req.params.instanceId}`);
     res.json({ success: true, result });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Error al desplegar aplicación' });
+  }
+});
+
+app.post('/api/coolify/sync', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const summary = await syncCoolifyAppsToDashboard();
+    db.logAudit('COOLIFY_SYNC', `${req.authUser?.username} sincronizó Coolify (+${summary.added} nuevas, ${summary.skipped} existentes)`);
+    res.json({ success: true, ...summary });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al sincronizar Coolify' });
+  }
+});
+
+app.get('/api/audit', requireAuth, requireAdmin, (_req: Request, res: Response) => {
+  try {
+    res.json({ success: true, logs: db.getAuditLogs(50) });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al obtener auditoría' });
   }
 });
 
@@ -804,8 +824,13 @@ app.post('/api/agents/tasks', requireAuth, (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/agents/tasks/:id/approve', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  const updated = decideAgentTask(req.params.id, 'approved', req.authUser?.username || 'admin');
+app.post('/api/agents/tasks/:id/approve', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const updated = await decideAgentTask(
+    req.params.id,
+    'approved',
+    req.authUser?.username || 'admin',
+    Boolean(req.body?.executeAction)
+  );
   if (!updated) {
     res.status(404).json({ error: 'Tarea no encontrada' });
     return;
@@ -813,8 +838,8 @@ app.post('/api/agents/tasks/:id/approve', requireAuth, (req: AuthenticatedReques
   res.json({ success: true, task: updated });
 });
 
-app.post('/api/agents/tasks/:id/reject', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  const updated = decideAgentTask(req.params.id, 'rejected', req.authUser?.username || 'admin');
+app.post('/api/agents/tasks/:id/reject', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const updated = await decideAgentTask(req.params.id, 'rejected', req.authUser?.username || 'admin');
   if (!updated) {
     res.status(404).json({ error: 'Tarea no encontrada' });
     return;

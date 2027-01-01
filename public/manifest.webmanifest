@@ -1,0 +1,17 @@
+{
+  "name": "Launchpad — Centro de Mando",
+  "short_name": "Launchpad",
+  "description": "Monitor de programas, Coolify, CRM Chatwoot y Agentes Hermes",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#059669",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

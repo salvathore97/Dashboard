@@ -23,6 +23,7 @@ export const CoolifyView: React.FC = () => {
   const [notice, setNotice] = useState<string | null>(null);
   const [validatingId, setValidatingId] = useState<string | null>(null);
   const [deployingUuid, setDeployingUuid] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [updatesModalInst, setUpdatesModalInst] = useState<any | null>(null);
   const [copiedCmd, setCopiedCmd] = useState(false);
 
@@ -75,6 +76,22 @@ export const CoolifyView: React.FC = () => {
     }
   };
 
+  const handleSyncCoolify = async () => {
+    setSyncing(true);
+    setNotice(null);
+    try {
+      const res = await apiFetch('/api/coolify/sync', { method: 'POST' });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setNotice(`Sincronización completa: +${d.added ?? 0} apps nuevas agregadas (${d.skipped ?? 0} ya existían).`);
+      } else {
+        setNotice(d.error || 'Solo administradores pueden sincronizar Coolify.');
+      }
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const copySshCommand = () => {
     navigator.clipboard.writeText('sudo apt update && sudo apt upgrade -y');
     setCopiedCmd(true);
@@ -104,14 +121,24 @@ export const CoolifyView: React.FC = () => {
             Estado de tus instancias Coolify (Homelab y VPS), recursos de hardware, actualizaciones y deploys.
           </p>
         </div>
-        <button
-          onClick={fetchOverview}
-          disabled={loading}
-          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 text-emerald-600 ${loading ? 'animate-spin' : ''}`} />
-          <span>Actualizar</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handleSyncCoolify}
+            disabled={syncing}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            <Download className={`w-3.5 h-3.5 ${syncing ? 'animate-bounce' : ''}`} />
+            <span>{syncing ? 'Sincronizando...' : 'Sincronizar Apps'}</span>
+          </button>
+          <button
+            onClick={fetchOverview}
+            disabled={loading}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-emerald-600 ${loading ? 'animate-spin' : ''}`} />
+            <span>Actualizar</span>
+          </button>
+        </div>
       </div>
 
       {notice && (

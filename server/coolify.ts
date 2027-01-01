@@ -1,6 +1,8 @@
 import os from 'node:os';
 import fs from 'node:fs';
 import { execSync } from 'node:child_process';
+import { db } from './db.js';
+import { pingService } from './pinger.js';
 import { getDecryptedConnectionsByType } from './vault.js';
 
 export interface HostTelemetry {
@@ -314,4 +316,56 @@ export async function deployCoolifyApp(instanceId: string, appUuid: string) {
     throw new Error(`Coolify respondió HTTP ${res.status}`);
   }
   return res.json().catch(() => ({ message: 'Deploy en cola' }));
+}
+
+export async function syncCoolifyAppsToDashboard() {
+  const instances = getCoolifyInstances();
+  const existingServices = db.getServices();
+  const existingUrls = new Set(existingServices.map((s) => s.url.replace(/\/+$/, '').toLowerCase()));
+  const existingFolders = db.getFolders();
+
+  let added = 0;
+  let skipped = 0;
+
+  for (const inst of instances) {
+    const apps = await fetchCoolifyJson(inst.url, inst.token, '/api/v1/applications');
+    if (!Array.isArray(apps)) continue;
+
+    let folder = existingFolders.find((f) => f.name.toLowerCase() === inst.label.toLowerCase());
+    if (!folder) {
+      folder = db.addFolder({
+        name: inst.label,
+        color: inst.id === 'vps' ? 'emerald' : 'sky',
+        description: `Aplicaciones activas en ${inst.label}`,
+      });
+      existingFolders.push(folder);
+    }
+
+    const category = inst.id === 'vps' ? 'Producción' : 'Homelab';
+    for (const app of apps) {
+      if (!app.status || !String(app.status).startsWith('running') || !app.fqdn) continue;
+      const primaryUrl = String(app.fqdn).split(',')[0].trim().replace(/\/+$/, '');
+      if (!primaryUrl || primaryUrl === 'null') continue;
+
+      if (existingUrls.has(primaryUrl.toLowerCase())) {
+        skipped++;
+        continue;
+      }
+      existingUrls.add(primaryUrl.toLowerCase());
+
+      const created = db.addService({
+        name: app.name,
+        url: primaryUrl,
+        category,
+        folder_id: folder.id,
+        description: `Coolify (${app.status})`,
+        tags: ['coolify', category.toLowerCase()],
+      });
+      await pingService(created, false);
+      added++;
+    }
+  }
+
+  if (added > 0) db.persist();
+  return { added, skipped };
 }

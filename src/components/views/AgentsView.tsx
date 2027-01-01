@@ -100,8 +100,11 @@ export const AgentsView: React.FC<AgentsViewProps> = ({ services }) => {
     }
   };
 
-  const handleDecide = async (id: string, action: 'approve' | 'reject') => {
-    const res = await apiFetch(`/api/agents/tasks/${id}/${action}`, { method: 'POST' });
+  const handleDecide = async (id: string, action: 'approve' | 'reject', executeAction = false) => {
+    const res = await apiFetch(`/api/agents/tasks/${id}/${action}`, {
+      method: 'POST',
+      body: JSON.stringify({ executeAction }),
+    });
     if (res.ok) {
       const data = await res.json();
       setTasks((prev) => prev.map((t) => (t.id === id ? data.task : t)));
@@ -367,14 +370,23 @@ export const AgentsView: React.FC<AgentsViewProps> = ({ services }) => {
                 )}
 
                 {isPending && (
-                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <div className="flex flex-wrap gap-2 pt-1">
                     <button
-                      onClick={() => handleDecide(t.id, 'approve')}
-                      className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                      onClick={() => handleDecide(t.id, 'approve', false)}
+                      className="flex-1 min-w-[130px] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       <span>Aprobar Flujo</span>
                     </button>
+                    {t.target_program && (
+                      <button
+                        onClick={() => handleDecide(t.id, 'approve', true)}
+                        className="flex-1 min-w-[160px] py-2.5 px-4 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                      >
+                        <RefreshCw className="w-4 h-4" />
+                        <span>Aprobar & Redeploy</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => handleDecide(t.id, 'reject')}
                       className="py-2.5 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"

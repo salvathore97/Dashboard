@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { db } from './db.js';
 import { getDecryptedConnectionsByType, listSafeConnections } from './vault.js';
 import { generateHermesReply } from './crm.js';
+import { getCoolifyAppDetailsByUrl, deployCoolifyApp } from './coolify.js';
 
 export type AgentTaskStatus =
   | 'working'
@@ -109,22 +110,43 @@ async function runAgentTaskInBackground(taskId: string) {
   }
 }
 
-export function decideAgentTask(
+export async function decideAgentTask(
   id: string,
   decision: 'approved' | 'rejected',
-  username: string
-): AgentTaskRecord | null {
+  username: string,
+  executeAction = false
+): Promise<AgentTaskRecord | null> {
   const rawDb = db.getRawDb();
   if (!rawDb) return null;
   const existing = getAgentTask(id);
   if (!existing) return null;
 
+  let finalOutput = existing.agent_output || '';
+  if (decision === 'approved' && executeAction && existing.target_program) {
+    const urlMatch = existing.target_program.match(/https?:\/\/[^\s)]+/i);
+    if (urlMatch) {
+      try {
+        const app = await getCoolifyAppDetailsByUrl(urlMatch[0]);
+        if (app?.uuid && app?.instanceId) {
+          await deployCoolifyApp(app.instanceId, app.uuid);
+          finalOutput += `\n\n[Ejecución automática] Redeploy lanzado en ${app.instanceLabel} para "${app.name}".`;
+        }
+      } catch (err: any) {
+        finalOutput += `\n\n[Ejecución automática] Error al desplegar: ${err?.message || 'Error'}`;
+      }
+    }
+  }
+
   const now = new Date().toISOString();
   rawDb.run(
-    `UPDATE agent_tasks SET status = ?, approved_by = ?, updated_at = ? WHERE id = ?`,
-    [decision, username, now, id]
+    `UPDATE agent_tasks SET status = ?, approved_by = ?, agent_output = ?, updated_at = ? WHERE id = ?`,
+    [decision, username, finalOutput, now, id]
   );
   db.persist();
+  db.logAudit(
+    decision === 'approved' ? 'AGENT_TASK_APPROVED' : 'AGENT_TASK_REJECTED',
+    `${username} ${decision === 'approved' ? 'aprobó' : 'rechazó'} "${existing.title}" (@${existing.agent_profile})`
+  );
   return getAgentTask(id);
 }
 

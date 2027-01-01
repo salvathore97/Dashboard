@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Settings,
   Database,
@@ -13,6 +13,7 @@ import {
   Trash2,
   Check,
   X,
+  History,
 } from 'lucide-react';
 import { CategoryItem } from '../../types';
 import { apiFetch } from '../../utils/api';
@@ -59,6 +60,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [editingCatName, setEditingCatName] = useState('');
   const [editingCatColor, setEditingCatColor] = useState('slate');
   const [catMessage, setCatMessage] = useState<string | null>(null);
+  const [auditLogs, setAuditLogs] = useState<Array<{ id: string; action: string; details: string; timestamp: string }>>([]);
+
+  useEffect(() => {
+    apiFetch('/api/audit')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && Array.isArray(d.logs)) setAuditLogs(d.logs);
+      })
+      .catch(() => {});
+  }, []);
 
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -432,6 +443,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {statusNotice && (
           <div className="mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium">
             {statusNotice}
+          </div>
+        )}
+      </div>
+
+      {/* Audit Logs Card */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="flex items-center gap-3 pb-3 border-b border-slate-100 mb-4">
+          <div className="p-2 rounded-xl bg-slate-100 text-slate-700 border border-slate-200">
+            <History className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Registro de Auditoría</h3>
+            <p className="text-xs text-slate-500">
+              Historial de aprobaciones de agentes, sincronizaciones y deploys en Coolify.
+            </p>
+          </div>
+        </div>
+        {auditLogs.length === 0 ? (
+          <p className="text-xs text-slate-500">Sin eventos recientes registrados.</p>
+        ) : (
+          <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto text-xs">
+            {auditLogs.map((log) => (
+              <div key={log.id} className="py-2 flex items-center justify-between gap-2">
+                <div>
+                  <span className="font-mono font-bold text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 mr-2">
+                    {log.action}
+                  </span>
+                  <span className="text-slate-800">{log.details}</span>
+                </div>
+                <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                  {new Date(log.timestamp).toLocaleString()}
+                </span>
+              </div>
+            ))}
           </div>
         )}
       </div>

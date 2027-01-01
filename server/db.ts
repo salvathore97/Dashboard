@@ -965,6 +965,35 @@ class DashboardDatabase {
       apiKeys,
     };
   }
+
+  public logAudit(action: string, details: string): void {
+    if (!this.db) return;
+    const id = `aud-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const now = new Date().toISOString();
+    this.db.run(
+      `INSERT INTO audit_logs (id, action, details, timestamp) VALUES (?, ?, ?, ?)`,
+      [id, action, details, now]
+    );
+    // Keep last 200 audit logs
+    this.db.run(
+      `DELETE FROM audit_logs WHERE id IN (
+        SELECT id FROM audit_logs ORDER BY timestamp DESC LIMIT -1 OFFSET 200
+      )`
+    );
+    this.persist();
+  }
+
+  public getAuditLogs(limit = 50): Array<{ id: string; action: string; details: string; timestamp: string }> {
+    if (!this.db) return [];
+    const stmt = this.db.prepare(`SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT ?`);
+    stmt.bind([limit]);
+    const list: any[] = [];
+    while (stmt.step()) {
+      list.push(stmt.getAsObject());
+    }
+    stmt.free();
+    return list;
+  }
 }
 
 export const db = new DashboardDatabase();
