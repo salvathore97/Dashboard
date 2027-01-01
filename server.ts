@@ -15,6 +15,19 @@ import {
   testVaultConnection,
 } from './server/vault.js';
 import {
+  getChatwootConfig,
+  listChatwootInboxes,
+  listChatwootConversations,
+  getChatwootMessages,
+  sendChatwootMessage,
+  generateHermesReply,
+  listCrmRules,
+  createCrmRule,
+  toggleCrmRule,
+  deleteCrmRule,
+  handleChatwootWebhook,
+} from './server/crm.js';
+import {
   getCoolifyOverview,
   getCoolifyAppDetailsByUrl,
   getLocalHostTelemetry,
@@ -724,6 +737,114 @@ app.post('/api/database/seed-demo', requireAuth, requireAdmin, (_req: Request, r
     });
   } catch (err: any) {
     res.status(500).json({ error: err?.message });
+  }
+});
+
+// ==================== CRM CHATWOOT <-> HERMES BRIDGE ====================
+app.get('/api/crm/chatwoot/overview', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const cfg = getChatwootConfig();
+    const rules = listCrmRules();
+    if (!cfg) {
+      res.json({ success: true, configured: false, inboxes: [], conversations: [], rules });
+      return;
+    }
+    const statusParam = (req.query.status as any) || 'open';
+    const [inboxes, conversations] = await Promise.all([
+      listChatwootInboxes().catch(() => []),
+      listChatwootConversations(statusParam).catch(() => []),
+    ]);
+    res.json({ success: true, configured: true, inboxes, conversations, rules });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al consultar Chatwoot' });
+  }
+});
+
+app.get('/api/crm/chatwoot/conversations/:id/messages', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const messages = await getChatwootMessages(Number(req.params.id));
+    res.json({ success: true, messages });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al obtener mensajes' });
+  }
+});
+
+app.post('/api/crm/chatwoot/conversations/:id/messages', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const { content, isPrivate } = req.body;
+    if (!content || !String(content).trim()) {
+      res.status(400).json({ error: 'El mensaje es requerido' });
+      return;
+    }
+    const sent = await sendChatwootMessage(Number(req.params.id), String(content).trim(), Boolean(isPrivate));
+    res.json({ success: true, message: sent });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al enviar mensaje a Chatwoot' });
+  }
+});
+
+app.post('/api/crm/chatwoot/conversations/:id/ai-reply', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const convId = Number(req.params.id);
+    const { hermesProfile = 'default', systemPrompt = '', sendImmediately = false, isPrivate = true } = req.body;
+    const rawMessages = await getChatwootMessages(convId);
+    const formatted = rawMessages
+      .filter((m: any) => m.content && (m.message_type === 0 || m.message_type === 1))
+      .map((m: any) => ({
+        role: m.message_type === 0 ? ('user' as const) : ('assistant' as const),
+        content: String(m.content),
+      }));
+
+    const lastIncoming = [...formatted].reverse().find((m) => m.role === 'user')?.content || 'Hola';
+    const { reply, provider } = await generateHermesReply(
+      formatted.slice(0, -1),
+      lastIncoming,
+      hermesProfile,
+      systemPrompt
+    );
+
+    if (sendImmediately) {
+      await sendChatwootMessage(convId, reply, Boolean(isPrivate));
+    }
+
+    res.json({ success: true, reply, provider, sent: Boolean(sendImmediately) });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al generar respuesta con Hermes' });
+  }
+});
+
+app.post('/api/crm/rules', requireAuth, requireAdmin, (req: Request, res: Response) => {
+  try {
+    const { name, inbox_id, hermes_profile, system_prompt, auto_reply, private_note } = req.body;
+    if (!name) {
+      res.status(400).json({ error: 'Nombre de regla requerido' });
+      return;
+    }
+    const rule = createCrmRule({ name, inbox_id, hermes_profile, system_prompt, auto_reply, private_note });
+    res.status(201).json({ success: true, rule });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message });
+  }
+});
+
+app.put('/api/crm/rules/:id', requireAuth, requireAdmin, (req: Request, res: Response) => {
+  toggleCrmRule(req.params.id, req.body);
+  res.json({ success: true, rules: listCrmRules() });
+});
+
+app.delete('/api/crm/rules/:id', requireAuth, requireAdmin, (req: Request, res: Response) => {
+  deleteCrmRule(req.params.id);
+  res.json({ success: true });
+});
+
+// Public Webhook for Chatwoot
+app.post('/api/crm/chatwoot/webhook', async (req: Request, res: Response) => {
+  try {
+    const result = await handleChatwootWebhook(req.body);
+    res.json({ ok: true, ...result });
+  } catch (err: any) {
+    console.error('Chatwoot webhook error:', err);
+    res.status(200).json({ ok: false, error: err?.message });
   }
 });
 

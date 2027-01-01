@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Server,
   KeyRound,
+  MessageSquare,
 } from 'lucide-react';
 import { SidebarTab, UserSession, SystemStats } from '../types';
 
@@ -41,6 +42,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Rocket,
       badge: stats.total > 0 ? stats.total : undefined,
       description: 'Grill cards con aro verde/rojo',
+    },
+    {
+      id: 'crm' as SidebarTab,
+      label: 'CRM Chatwoot',
+      icon: MessageSquare,
+      description: 'Agentes Hermes + Chatwoot',
     },
     {
       id: 'coolify' as SidebarTab,

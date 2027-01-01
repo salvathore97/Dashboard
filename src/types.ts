@@ -132,6 +132,7 @@ export interface InspectorResult {
 
 export type SidebarTab =
   | 'launchpad'
+  | 'crm'
   | 'coolify'
   | 'connections'
   | 'analytics'

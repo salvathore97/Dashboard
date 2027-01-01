@@ -39,6 +39,7 @@ import { HermesHubView } from './components/views/HermesHubView';
 import { SettingsView } from './components/views/SettingsView';
 import { CoolifyView } from './components/views/CoolifyView';
 import { ConnectionsView } from './components/views/ConnectionsView';
+import { CrmView } from './components/views/CrmView';
 import { AddServiceModal } from './components/AddServiceModal';
 import { FolderModal } from './components/FolderModal';
 import { ProgramDetailModal } from './components/ProgramDetailModal';
@@ -467,6 +468,7 @@ export default function App() {
             <div className="flex items-center gap-2">
               <span className="font-extrabold text-sm text-slate-900 uppercase font-mono tracking-wider">
                 {currentTab === 'launchpad' && '🚀 Mis Programas'}
+                {currentTab === 'crm' && '💬 CRM Chatwoot'}
                 {currentTab === 'coolify' && '🖥️ Capacidad Coolify'}
                 {currentTab === 'connections' && '🔐 Bóveda & Conexiones'}
                 {currentTab === 'analytics' && '📊 Métricas & Uptime'}
@@ -883,6 +885,9 @@ export default function App() {
               )}
             </div>
           )}
+
+          {/* TAB: CRM CHATWOOT */}
+          {currentTab === 'crm' && <CrmView />}
 
           {/* TAB: COOLIFY CAPACITY */}
           {currentTab === 'coolify' && <CoolifyView />}

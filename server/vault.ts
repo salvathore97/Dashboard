@@ -10,6 +10,7 @@ export type ConnectionType =
   | 'anthropic'
   | 'gemini'
   | 'coolify'
+  | 'chatwoot'
   | 'custom';
 
 export interface SafeConnectionItem {
@@ -289,6 +290,18 @@ export async function testVaultConnection(id: string): Promise<{ ok: boolean; st
       });
       ok = res.ok;
       detail = ok ? 'Anthropic API Key válida' : `HTTP ${res.status}`;
+    } else if (conn.type === 'chatwoot') {
+      const res = await fetch(`${conn.base_url}/api/v1/profile`, {
+        headers: { api_access_token: conn.secret },
+        signal: controller.signal,
+      });
+      ok = res.ok;
+      if (ok) {
+        const p: any = await res.json().catch(() => ({}));
+        detail = `Chatwoot OK (${p?.accounts?.[0]?.name || p?.name || 'Conectado'})`;
+      } else {
+        detail = `HTTP ${res.status}`;
+      }
     } else {
       const headers: Record<string, string> = {};
       if (conn.secret) headers['Authorization'] = `Bearer ${conn.secret}`;

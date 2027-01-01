@@ -183,6 +183,25 @@ export const migrations: Migration[] = [
       db.run(`CREATE INDEX IF NOT EXISTS idx_connections_vault_type ON connections_vault(type);`);
     },
   },
+  {
+    version: 6,
+    name: '006_create_crm_rules',
+    up: (db: SqlDatabase) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS crm_rules (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          inbox_id INTEGER DEFAULT 0,
+          hermes_profile TEXT DEFAULT 'default',
+          system_prompt TEXT DEFAULT '',
+          auto_reply INTEGER DEFAULT 0,
+          private_note INTEGER DEFAULT 1,
+          enabled INTEGER DEFAULT 1,
+          created_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 /**
