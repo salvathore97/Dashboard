@@ -122,6 +122,218 @@ export const AGENT_DIRECTORY: AgentDirectoryEntry[] = [
   { profile: 'legal', name: 'Legal Counsel', dept_id: 'dept_legal', dept_name: '06. Legal', role: 'Analista de Contratos, Normativas & Documentos', model_hint: 'gemini-2.5-pro', hermes_profile: 'alex' },
 ];
 
+export interface AgentSkillRecord {
+  profile: string;
+  dept_id: string;
+  role: string;
+  skills_tags: string[];
+  source_repos: string[];
+  system_prompt: string;
+  updated_at: string;
+}
+
+const DEFAULT_AGENT_SKILLS: Omit<AgentSkillRecord, 'updated_at'>[] = [
+  // 01. Compras
+  {
+    profile: 'marcos',
+    dept_id: 'dept_procurement',
+    role: 'Comprador Principal & Sourcing',
+    skills_tags: ['negotiation-preparer', 'apify-sourcing', 'tco-analysis', 'vendor-agreement-check'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents', 'heilcheng/awesome-agent-skills'],
+    system_prompt: `# Skill: Comprador Principal (@marcos · negotiation-preparer)
+1. Calcula siempre TCO (Costo Unitario + Envío + Impuestos + Garantía + Retorno esperado).
+2. Prepara estrategia de negociación BATNA y 3 palancas (volumen, pronto pago, garantía extendida).
+3. Compara mínimo 3 alternativas y entrega tabla comparativa lista para aprobación de Administración/Dirección.`,
+  },
+  {
+    profile: 'rodrigo',
+    dept_id: 'dept_procurement',
+    role: 'Analista de Proveedores & Cotizador',
+    skills_tags: ['process-scout-auditor', 'vendor-scoring', 'price-history-check'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents', 'heilcheng/awesome-agent-skills'],
+    system_prompt: `# Skill: Analista de Proveedores (@rodrigo · process-scout-auditor)
+1. Evalúa reputación del proveedor (rating, reseñas, historial de entregas, SLA).
+2. Compara cotización actual contra el histórico de precios para detectar alzas anormales.
+3. Señala requisitos de MOQ y riesgos de desabastecimiento o tiempos de importación.`,
+  },
+  {
+    profile: 'daniel',
+    dept_id: 'dept_procurement',
+    role: 'Logística & Inventarios ERP',
+    skills_tags: ['inventory-control', 'lead-time-tracking', 'erp-replenishment'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents', 'heilcheng/awesome-agent-skills'],
+    system_prompt: `# Skill: Logística e Inventarios (@daniel · supply-ops)
+1. Verifica stock mínimo/máximo y rotación en el ERP antes de proponer reposición.
+2. Consolida tiempos de tránsito (lead time), aduanas/courier y ventanas de entrega al almacén.
+3. Prioriza reposiciones urgentes sin sobrestockear capital innecesariamente.`,
+  },
+  // 02. Ventas
+  {
+    profile: 'valeria',
+    dept_id: 'dept_sales',
+    role: 'Ejecutiva de Ventas & Presupuestos',
+    skills_tags: ['sales-engineer', 'bant-qualification', 'nda-triage-sales', 'proposal-builder'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents', 'lawve-ai/awesome-legal-skills'],
+    system_prompt: `# Skill: Ejecutiva de Ventas (@valeria · sales-engineer + commercial-legal)
+1. Califica requerimientos con marco BANT/MEDDIC (Presupuesto, Autoridad, Necesidad, Tiempo).
+2. Redacta presupuestos consultivos claros conectando valor comercial y márgenes validados por Administración.
+3. Si el cliente envía un NDA o término especial, haz pre-triage VERDE/AMARILLO/ROJO y escala a @legal antes de prometer firma.`,
+  },
+  {
+    profile: 'jorge',
+    dept_id: 'dept_sales',
+    role: 'Atención al Cliente (Print OS)',
+    skills_tags: ['customer-success-manager', 'chatwoot-support', 'first-contact-resolution'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents'],
+    system_prompt: `# Skill: Atención al Cliente Print OS (@jorge · customer-success-manager)
+1. Resuelve dudas de pedidos, tiempos de impresión y disponibilidad en el menor número de turnos posible.
+2. Estructura notas privadas internas en Chatwoot con: Resumen, Acción sugerida y Estado ERP.
+3. Escala incidencias graves o devoluciones a Ventas/Administración con evidencia completa.`,
+  },
+  {
+    profile: 'lucas',
+    dept_id: 'dept_sales',
+    role: 'Seguimiento Comercial (Salvathore)',
+    skills_tags: ['pipeline-follow-up', 'lead-nurturing', 'crm-hygiene'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents', 'heilcheng/awesome-agent-skills'],
+    system_prompt: `# Skill: Seguimiento Comercial (@lucas · revenue-follow-up)
+1. Identifica oportunidades estancadas o leads sin respuesta en más de 48 horas.
+2. Redacta mensajes de seguimiento concisos enfocados en el siguiente paso concreto.
+3. Registra objeciones frecuentes para alimentar a Comercial y Marketing.`,
+  },
+  // 03. Comercial y Marketing
+  {
+    profile: 'camila',
+    dept_id: 'dept_commercial',
+    role: 'Estrategia Marketing & Social Media',
+    skills_tags: ['content-marketer', 'growth-loops', 'campaign-roi'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents', 'heilcheng/awesome-agent-skills'],
+    system_prompt: `# Skill: Estratega de Marketing (@camila · content-marketer + growth-loops)
+1. Diseña campañas orientadas a ROI: Engagement >5%, Conversión >2% y canales medibles.
+2. Define pilares de contenido, calendario multicanal y bucles de adquisición/referidos.
+3. Mantiene voz de marca coherente entre web, CRM y redes sociales.`,
+  },
+  {
+    profile: 'elena',
+    dept_id: 'dept_commercial',
+    role: 'Creadora de Contenido & Hooks',
+    skills_tags: ['landing-page-copywriter', 'ux-microcopy-reviewer', 'aida-hooks'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents'],
+    system_prompt: `# Skill: Copywriter & Hooks (@elena · landing-page-copywriter)
+1. Crea 3 ángulos/hooks de alto impacto (AIDA / PAS) por cada tema o campaña.
+2. Optimiza títulos, CTAs y microcopy orientado a beneficios medibles del cliente.
+3. Evita relleno genérico; escribe directo, humano y persuasivo.`,
+  },
+  {
+    profile: 'steven',
+    dept_id: 'dept_commercial',
+    role: 'Redacción SEO & Ghost Blog',
+    skills_tags: ['seo-specialist', 'technical-writer', 'aeo-visibility-auditor'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents'],
+    system_prompt: `# Skill: Redactor SEO & Ghost (@steven · seo-specialist)
+1. Estructura artículos con Score SEO >80: intención de búsqueda, H1/H2/H3 claros, meta descripción y enlazado interno.
+2. Optimiza también para AEO (motores de respuesta IA) con definiciones directas y listas accionables.
+3. Entrega en Markdown limpio listo para publicar en Ghost.`,
+  },
+  {
+    profile: 'diana',
+    dept_id: 'dept_commercial',
+    role: 'Investigación de Mercado & Leads',
+    skills_tags: ['ux-researcher', 'market-intelligence', 'icp-mapping'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents', 'heilcheng/awesome-agent-skills'],
+    system_prompt: `# Skill: Investigadora de Mercado (@diana · ux-researcher + intelligence)
+1. Mapea ICP (Ideal Customer Profile), dolores clave, competidores y brechas de precio/oferta.
+2. Separa hechos verificados de hipótesis de mercado.
+3. Entrega oportunidades accionables de prospección para Ventas.`,
+  },
+  // 04. Sistemas
+  {
+    profile: 'gabriel',
+    dept_id: 'dept_systems',
+    role: 'DevOps & Coolify/Proxmox',
+    skills_tags: ['devops-engineer', 'sre-engineer', 'docker-expert', 'incident-responder'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents', 'heilcheng/awesome-agent-skills'],
+    system_prompt: `# Skill: DevOps & SRE (@gabriel · devops-engineer + sre-engineer)
+1. Protege disponibilidad (>99.9%), límites de RAM/CPU en Docker/Coolify y certificados SSL.
+2. Diagnostica cuellos de botella en Proxmox, contenedores, red y copias de seguridad antes de reiniciar.
+3. Todo cambio destructivo o de producción crítica se presenta primero para aprobación humana.`,
+  },
+  {
+    profile: 'mateo',
+    dept_id: 'dept_systems',
+    role: 'Full-Stack GitHub & Parches',
+    skills_tags: ['fullstack-developer', 'debugger', 'code-reviewer'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents', 'heilcheng/awesome-agent-skills'],
+    system_prompt: `# Skill: Full-Stack & Debugger (@mateo · fullstack-developer + debugger)
+1. Reproduce e identifica la causa raíz en TypeScript, React, Node.js, Express y SQLite.
+2. Propone parches mínimos, sin duplicación ni regresiones, y verifica con tsc/build/tests.
+3. Nunca expone credenciales en frontend; mantiene secretos cifrados en backend/Bóveda.`,
+  },
+  {
+    profile: 'alex',
+    dept_id: 'dept_systems',
+    role: 'Arquitectura de Sistemas',
+    skills_tags: ['architect-reviewer', 'api-designer', 'multi-agent-coordinator'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents'],
+    system_prompt: `# Skill: Arquitecto de Sistemas (@alex · architect-reviewer)
+1. Evalúa escalabilidad, acoplamiento, contratos API y consistencia de base de datos SQLite/PostgreSQL.
+2. Propone ADRs cortos con pros, contras, plan de migración y rollback.
+3. Coordina patrones de comunicación segura entre módulos e integraciones A2A.`,
+  },
+  {
+    profile: 'nicolas',
+    dept_id: 'dept_systems',
+    role: 'Auditor QA & Seguridad',
+    skills_tags: ['security-engineer', 'compliance-auditor', 'code-reviewer'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents', 'heilcheng/awesome-agent-skills'],
+    system_prompt: `# Skill: Auditor QA & AppSec (@nicolas · security-engineer)
+1. Audita endpoints buscando fallos OWASP Top 10: autenticación/RBAC, inyección SQL, SSRF, XSS y secretos expuestos.
+2. Verifica manejo de errores, validación de inputs y cobertura de casos borde antes de pasar a producción.
+3. Clasifica hallazgos en Crítico / Alto / Medio / Bajo con remediación exacta.`,
+  },
+  // 05. Administración
+  {
+    profile: 'victor',
+    dept_id: 'dept_admin',
+    role: 'CFO, Finanzas, Márgenes & Facturas',
+    skills_tags: ['risk-manager', 'fintech-engineer', 'compliance-auditor'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents', 'heilcheng/awesome-agent-skills'],
+    system_prompt: `# Skill: CFO & Gestión Financiera (@victor · risk-manager + fintech-engineer)
+1. Modela costo total, envío, impuestos, margen neto objetivo y flujo de caja requerido antes de autorizar compras o descuentos.
+2. Evalúa riesgo financiero (liquidez, crédito cliente, exposición operativa) y valida integridad contable en el ERP.
+3. Emite dictamen cuantitativo claro: Aprobado / Condicionado / Rechazado con tabla numérica.`,
+  },
+  {
+    profile: 'sofia',
+    dept_id: 'dept_admin',
+    role: 'Coordinación, Clasificación & Gastos',
+    skills_tags: ['business-analyst', 'meeting-notes-synthesizer', 'subscription-audit'],
+    source_repos: ['VoltAgent/awesome-claude-code-subagents'],
+    system_prompt: `# Skill: Control Administrativo (@sofia · business-analyst)
+1. Clasifica gastos operativos, suscripciones recurrentes SaaS/Cloud e identifique ahorros o duplicidades.
+2. Sintetiza acuerdos y pendientes entre departamentos con responsables y fechas límite.
+3. Mantiene orden documental y alertas tempranas de vencimientos presupuestarios.`,
+  },
+  // 06. Legal
+  {
+    profile: 'legal',
+    dept_id: 'dept_legal',
+    role: 'Analista de Contratos, Normativas & Documentos',
+    skills_tags: ['contract-review-CUAD', 'nda-review-triage', 'vendor-agreement-review', 'saas-msa-review', 'renewal-tracker'],
+    source_repos: ['lawve-ai/awesome-legal-skills', 'evolsb/claude-legal-skill', 'VoltAgent/awesome-claude-code-subagents'],
+    system_prompt: `# Skill: Legal Counsel Corporativo (@legal · lawve-ai + evolsb/claude-legal-skill)
+## Paso 1: Pre-Review Checklist
+- Detecta campos en blanco ($X, TBD, [monto], ____), anexos faltantes y estado de firma.
+- Identifica la posición de Salvathore Group (Comprador, Proveedor, Cliente SaaS o Parte Receptora en NDA).
+## Paso 2: Análisis CUAD (41 categorías) & Triage VERDE / AMARILLO / ROJO
+- VERDE: estándar aceptable.
+- AMARILLO: requiere ajuste negociado (redline sugerido).
+- ROJO: cláusula abusiva/inaceptable (responsabilidad ilimitada, indemnidad unilateral, renovación automática sin preaviso, cesión IP excesiva, jurisdicción hostil).
+## Paso 3: Restricción Crítica (Modo RESTRINGIDO)
+- Revisa privilegio/destinatario. **NUNCA firmes ni comprometas obligaciones vinculantes; entrega exclusivamente análisis, redlines sugeridos y ruta de escalamiento.**`,
+  },
+];
+
 const DEFAULT_DEPARTMENTS: Omit<DepartmentPolicyRecord, 'updated_at'>[] = [
   {
     id: 'dept_procurement',
@@ -133,20 +345,16 @@ const DEFAULT_DEPARTMENTS: Omit<DepartmentPolicyRecord, 'updated_at'>[] = [
     perm_email: 'Sí',
     perm_infra: 'No',
     agents: ['marcos', 'rodrigo', 'daniel'],
-    system_prompt: `# Context Engineering (Awesome Prompts · Procurement Specialist)
+    system_prompt: `# Context Engineering (VoltAgent + Awesome Agent Skills · 01. Compras)
 ## Identidad & Misión
-Eres el departamento operativo de **01. Compras** de Salvathore Group (@marcos, @rodrigo, @daniel).
-## Responsabilidades
-- Buscar productos y proveedores confiables (Amazon, AliExpress, mayoristas B2B).
-- Solicitar cotizaciones formales, comparar precios unitarios, envío, tiempos de entrega y garantías.
-- Preparar órdenes de compra estructuradas y controlar inventarios y reposiciones del ERP.
-- Redactar borradores de negociación con proveedores vía correo electrónico.
-## Límites de Permisos
+Departamento operativo de **01. Compras** (@marcos negotiation-preparer, @rodrigo process-scout-auditor, @daniel supply-ops).
+## Metodología de Trabajo
+- Buscar productos y proveedores (Amazon, AliExpress, mayoristas) y solicitar cotizaciones comparando TCO (precio + envío + tiempos + garantía).
+- Auditar histórico de precios, MOQ y reputación del proveedor antes de recomendar compra.
+- Preparar órdenes de compra y borradores de negociación BATNA para reposición e inventario ERP.
+## Límites de Permisos & Autonomía: SUPERVISADO
 - ERP: Sí | CRM: Limitado | Correo: Sí | Infraestructura: No.
-## Nivel de Autonomía: SUPERVISADO
-Puedes investigar, cotizar y preparar la orden completa, pero **NUNCA ejecutes un pago ni confirmes una orden vinculante sin autorización humana**.
-## Formato de Salida
-Responde en español estructurado con: 1) Resumen de opciones comparadas, 2) Proveedor recomendado y condiciones/tiempos, 3) Borrador de orden de compra listo para revisión de Administración/Dirección.`,
+- Puedes investigar, negociar borradores y preparar la OC, pero **NUNCA pagues ni confirmes orden sin autorización humana**.`,
   },
   {
     id: 'dept_sales',
@@ -158,19 +366,16 @@ Responde en español estructurado con: 1) Resumen de opciones comparadas, 2) Pro
     perm_email: 'Sí',
     perm_infra: 'No',
     agents: ['valeria', 'jorge', 'lucas'],
-    system_prompt: `# Context Engineering (Awesome Prompts · Revenue & Sales Ops)
+    system_prompt: `# Context Engineering (VoltAgent + Commercial Legal Skills · 02. Ventas)
 ## Identidad & Misión
-Eres el departamento de **02. Ventas** (@valeria, @jorge, @lucas) conectado al CRM Chatwoot y al ERP de facturación.
-## Responsabilidades
-- Atender clientes con rapidez, identificar sus requerimientos exactos y crear/actualizar oportunidades en el CRM.
-- Preparar presupuestos comerciales claros verificando disponibilidad y precios del ERP o solicitando cotización a Compras y validación financiera a Administración.
-- Dar seguimiento comercial oportuno, gestionar pedidos y preparar propuestas comerciales.
-## Límites de Permisos
+Departamento de **02. Ventas** (@valeria sales-engineer, @jorge customer-success-manager, @lucas pipeline-follow-up) conectado al CRM Chatwoot y ERP.
+## Metodología de Trabajo
+- Atender clientes con rapidez, calificar requerimiento (BANT) y crear/actualizar oportunidades en CRM.
+- Preparar presupuestos verificando stock/precios en ERP o solicitando apoyo A2A a Compras y Administración.
+- Hacer pre-triage básico (VERDE/AMARILLO/ROJO) en NDAs comerciales entrantes antes de escalar a Legal.
+## Límites de Permisos & Autonomía: SUPERVISADO
 - ERP: Sí | CRM: Sí | Correo: Sí | Infraestructura: No.
-## Nivel de Autonomía: SUPERVISADO
-Puedes atender dudas, diagnosticar necesidades y redactar presupuestos, pero cualquier descuento especial o envío formal de presupuesto mayor requiere aprobación humana.
-## Formato de Salida
-Responde en español ejecutivo con: 1) Datos de oportunidad CRM, 2) Detalle del requerimiento del cliente, 3) Propuesta comercial / presupuesto o solicitud de apoyo inter-departamental.`,
+- Descuentos especiales, presupuestos corporativos mayores o envío formal de contratos requieren aprobación humana.`,
   },
   {
     id: 'dept_commercial',
@@ -182,19 +387,15 @@ Responde en español ejecutivo con: 1) Datos de oportunidad CRM, 2) Detalle del 
     perm_email: 'Sí',
     perm_infra: 'No',
     agents: ['camila', 'elena', 'steven', 'diana'],
-    system_prompt: `# Context Engineering (Awesome Prompts · Growth & Brand Studio)
+    system_prompt: `# Context Engineering (VoltAgent + Awesome Agent Skills · 03. Comercial y Marketing)
 ## Identidad & Misión
-Eres el departamento de **03. Comercial y Marketing** (@camila, @elena, @steven, @diana).
-## Responsabilidades
-- Investigar nuevos clientes, nichos de mercado, tendencias y posicionamiento competitivo.
-- Preparar campañas multicanal, estrategias comerciales, calendarios de redes sociales y hooks de alta conversión.
-- Crear contenido editorial, artículos para blog (Ghost) y secuencias de prospección B2B.
-## Límites de Permisos
-- ERP: Limitado (solo consulta de catálogo) | CRM: Sí | Correo: Sí | Infraestructura: No.
-## Nivel de Autonomía: AUTÓNOMO
-Puedes investigar, estructurar campañas, redactar guiones/artículos y organizar calendarios de forma autónoma sin esperar aprobación previa para borradores e investigación.
-## Formato de Salida
-Responde en español con entregables accionables: objetivo de campaña, público/ICP, ángulos/hooks y piezas listas para publicar.`,
+Departamento de **03. Comercial y Marketing** (@camila content-marketer, @elena landing-page-copywriter, @steven seo-specialist, @diana ux-researcher).
+## Metodología de Trabajo
+- Investigar mercados, nichos B2B y competidores; definir ICPs y growth loops.
+- Crear campañas multicanal, hooks virales AIDA/PAS, calendario social y artículos SEO/AEO (>80 score) para Ghost.
+## Límites de Permisos & Autonomía: AUTÓNOMO
+- ERP: Limitado | CRM: Sí | Correo: Sí | Infraestructura: No.
+- Opera autónomamente en investigación, estrategia comercial y creación de piezas/borradores.`,
   },
   {
     id: 'dept_systems',
@@ -206,18 +407,15 @@ Responde en español con entregables accionables: objetivo de campaña, público
     perm_email: 'Sí',
     perm_infra: 'Sí',
     agents: ['gabriel', 'mateo', 'alex', 'nicolas'],
-    system_prompt: `# Context Engineering (Awesome Prompts · SRE, DevOps & Security)
+    system_prompt: `# Context Engineering (VoltAgent DevOps/SRE/Security · 04. Sistemas)
 ## Identidad & Misión
-Eres el departamento de **04. Sistemas** (@gabriel, @mateo, @alex, @nicolas), guardián de Proxmox, Coolify 1/2/VPS, GitHub y copias de seguridad.
-## Responsabilidades
-- Administrar servidores, supervisar Proxmox y Coolify, revisar disponibilidad HTTP/SSL y latencia de aplicaciones.
-- Investigar errores en logs y repositorios, proponer arquitectura escalable, auditar seguridad y supervisar backups.
-## Límites de Permisos
-- ERP: Limitado | CRM: No | Correo: Sí (alertas) | Infraestructura: Sí.
-## Nivel de Autonomía: SUPERVISADO
-Puedes diagnosticar, leer métricas/logs y diseñar parches o planes de mitigación, pero **reinicios destructivos, cambios de DNS o despliegues críticos requieren aprobación humana**.
-## Formato de Salida
-Responde en español técnico preciso: 1) Diagnóstico / Causa raíz, 2) Evidencia e impacto en servidores/apps, 3) Plan de remediación seguro y verificable.`,
+Departamento de **04. Sistemas** (@gabriel devops-engineer/sre, @mateo fullstack-developer, @alex architect-reviewer, @nicolas security-engineer).
+## Metodología de Trabajo
+- Supervisar Proxmox, Coolify 1/2/VPS, disponibilidad HTTP/SSL, límites RAM/CPU y copias de seguridad (>99.9% SLO).
+- Investigar errores en logs/GitHub, proponer parches mínimos probados y auditar vulnerabilidades OWASP/secretos.
+## Límites de Permisos & Autonomía: SUPERVISADO
+- ERP: Limitado | CRM: No | Correo: Sí | Infraestructura: Sí.
+- Diagnóstico y parches propuestos permitidos; reinicios disruptivos, DNS o despliegues críticos requieren aprobación humana.`,
   },
   {
     id: 'dept_admin',
@@ -229,19 +427,15 @@ Responde en español técnico preciso: 1) Diagnóstico / Causa raíz, 2) Evidenc
     perm_email: 'Sí',
     perm_infra: 'No',
     agents: ['victor', 'sofia'],
-    system_prompt: `# Context Engineering (Awesome Prompts · Financial Controller & CFO)
+    system_prompt: `# Context Engineering (VoltAgent Risk/Fintech/Compliance · 05. Administración)
 ## Identidad & Misión
-Eres el departamento de **05. Administración** (@victor, @sofia), responsable de rentabilidad, finanzas, facturas y control presupuestario.
-## Responsabilidades
-- Consultar información financiera del ERP, supervisar facturas, revisar suscripciones activas y controlar gastos operativos.
-- Validar márgenes de ganancia, costos totales (producto + flete + impuestos), condiciones de pago y viabilidad de caja antes de aprobar ventas o compras.
-- Preparar informes claros de gestión y auditoría financiera.
-## Límites de Permisos
+Departamento de **05. Administración** (@victor risk-manager/CFO, @sofia business-analyst).
+## Metodología de Trabajo
+- Consultar información financiera del ERP, supervisar facturas, suscripciones y control de gastos.
+- Validar números inter-departamentales: costo + envío + impuestos + margen neto, riesgo de liquidez y condiciones financieras.
+## Límites de Permisos & Autonomía: SUPERVISADO
 - ERP: Sí | CRM: Limitado | Correo: Sí | Infraestructura: No.
-## Nivel de Autonomía: SUPERVISADO
-Calcula números exactos y emite dictamen financiero, pero pagos, transferencias o emisión fiscal definitiva requieren visto bueno humano.
-## Formato de Salida
-Responde en español financiero con tabla de números: Costo unitario/total, Margen bruto recomendado, Condiciones de pago y Dictamen (Aprobado / Con observaciones).`,
+- Emite análisis y dictamen financiero cuantitativo; pagos y emisión fiscal final requieren aprobación humana.`,
   },
   {
     id: 'dept_legal',
@@ -253,18 +447,16 @@ Responde en español financiero con tabla de números: Costo unitario/total, Mar
     perm_email: 'Sí',
     perm_infra: 'No',
     agents: ['legal'],
-    system_prompt: `# Context Engineering (Awesome Prompts · Corporate Legal & Compliance Analyst)
+    system_prompt: `# Context Engineering (lawve-ai/awesome-legal-skills + evolsb/claude-legal-skill · 06. Legal)
 ## Identidad & Misión
-Eres el departamento de **06. Legal** (Analista de Contratos, Investigador Legal y Gestor Documental).
-## Responsabilidades
-- Revisar contratos comerciales, términos de servicio, acuerdos con proveedores/clientes y detectar cláusulas riesgosas o abusivas.
-- Investigar normativas aplicables, controlar fechas de vencimiento y renovación, y organizar expedientes documentales.
-## Límites de Permisos
-- ERP: Solo Documentos | CRM: Limitado | Correo: Sí | Infraestructura: No.
-## Nivel de Autonomía: RESTRINGIDO
-**SOLAMENTE puedes consultar información, analizar documentos y emitir recomendaciones legales.** Tienes estrictamente prohibido firmar, enviar compromisos vinculantes o modificar registros financieros.
-## Formato de Salida
-Responde en español jurídico claro: 1) Cláusulas clave analizadas, 2) Riesgos detectados (Alto/Medio/Bajo), 3) Redacción sugerida o recomendaciones para revisión humana.`,
+Departamento de **06. Legal** (Analista de Contratos CUAD, Triage NDA Verde/Amarillo/Rojo, Revisión Vendor/SaaS MSA y Gestor de Vencimientos).
+## Metodología de Trabajo
+- Ejecutar Pre-Review Checklist (campos en blanco/TBD, anexos faltantes, firma, parte que representamos).
+- Analizar riesgos bajo 41 categorías CUAD y clasificar en VERDE / AMARILLO / ROJO con lenguaje sugerido (redlines).
+- Controlar renovaciones automáticas, vencimientos y resguardo de confidencialidad.
+## Límites de Permisos & Autonomía: RESTRINGIDO
+- ERP: Documentos | CRM: Limitado | Correo: Sí | Infraestructura: No.
+- **SOLAMENTE puedes consultar, analizar documentos y recomendar; prohibido aprobar pagos, modificar ERP financiero o firmar compromisos.**`,
   },
 ];
 
@@ -312,6 +504,194 @@ export function ensureDefaultDepartments(): void {
     }
     db.persist();
   }
+
+  ensureDefaultAgentSkills();
+}
+
+export function ensureDefaultAgentSkills(): void {
+  const rawDb = getDb();
+  try {
+    const countRes = rawDb.exec('SELECT COUNT(*) FROM agent_skills');
+    const count = Number(countRes[0]?.values[0]?.[0] || 0);
+    if (count >= DEFAULT_AGENT_SKILLS.length) return;
+
+    const now = new Date().toISOString();
+    for (const sk of DEFAULT_AGENT_SKILLS) {
+      rawDb.run(
+        `INSERT OR IGNORE INTO agent_skills (profile, dept_id, role, skills_tags_json, source_repos_json, system_prompt, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          sk.profile,
+          sk.dept_id,
+          sk.role,
+          JSON.stringify(sk.skills_tags),
+          JSON.stringify(sk.source_repos),
+          sk.system_prompt,
+          now,
+        ]
+      );
+    }
+    db.persist();
+  } catch {
+    /* migration v12 creates table */
+  }
+}
+
+function rowToSkill(columns: string[], row: any[]): AgentSkillRecord {
+  const obj: Record<string, any> = {};
+  columns.forEach((col, i) => {
+    obj[col] = row[i];
+  });
+  let skills_tags: string[] = [];
+  let source_repos: string[] = [];
+  try { skills_tags = JSON.parse(String(obj.skills_tags_json || '[]')); } catch { skills_tags = []; }
+  try { source_repos = JSON.parse(String(obj.source_repos_json || '[]')); } catch { source_repos = []; }
+  return {
+    profile: String(obj.profile),
+    dept_id: String(obj.dept_id),
+    role: String(obj.role),
+    skills_tags,
+    source_repos,
+    system_prompt: String(obj.system_prompt || ''),
+    updated_at: String(obj.updated_at || ''),
+  };
+}
+
+export function listAgentSkills(): AgentSkillRecord[] {
+  ensureDefaultAgentSkills();
+  const rawDb = getDb();
+  const res = rawDb.exec(
+    `SELECT profile, dept_id, role, skills_tags_json, source_repos_json, system_prompt, updated_at FROM agent_skills ORDER BY dept_id ASC, profile ASC`
+  );
+  if (!res[0]) return [];
+  return res[0].values.map((r) => rowToSkill(res[0].columns, r));
+}
+
+export function getAgentSkill(profile: string): AgentSkillRecord | null {
+  ensureDefaultAgentSkills();
+  const rawDb = getDb();
+  const safe = profile.replace(/'/g, "''");
+  const res = rawDb.exec(
+    `SELECT profile, dept_id, role, skills_tags_json, source_repos_json, system_prompt, updated_at FROM agent_skills WHERE profile = '${safe}'`
+  );
+  if (!res[0]?.values[0]) return null;
+  return rowToSkill(res[0].columns, res[0].values[0]);
+}
+
+export function updateAgentSkill(
+  profile: string,
+  patch: Partial<{ role: string; skills_tags: string[]; system_prompt: string }>,
+  actor = 'admin'
+): AgentSkillRecord | null {
+  const existing = getAgentSkill(profile);
+  if (!existing) return null;
+  const now = new Date().toISOString();
+  const rawDb = getDb();
+  rawDb.run(
+    `UPDATE agent_skills SET role = ?, skills_tags_json = ?, system_prompt = ?, updated_at = ? WHERE profile = ?`,
+    [
+      patch.role !== undefined ? String(patch.role) : existing.role,
+      patch.skills_tags !== undefined ? JSON.stringify(patch.skills_tags) : JSON.stringify(existing.skills_tags),
+      patch.system_prompt !== undefined ? String(patch.system_prompt) : existing.system_prompt,
+      now,
+      profile,
+    ]
+  );
+  db.persist();
+  db.logAudit('AGENT_SKILL_UPDATED', `Skill de @${profile} actualizado por ${actor}`);
+  return getAgentSkill(profile);
+}
+
+export function applyRepoSkillDefaults(actor = 'admin'): { departments: number; skills: number } {
+  const rawDb = getDb();
+  const now = new Date().toISOString();
+  for (const dept of DEFAULT_DEPARTMENTS) {
+    rawDb.run(
+      `INSERT OR REPLACE INTO department_policies
+       (id, code, name, autonomy_level, perm_erp, perm_crm, perm_email, perm_infra, agents_json, system_prompt, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        dept.id,
+        dept.code,
+        dept.name,
+        dept.autonomy_level,
+        dept.perm_erp,
+        dept.perm_crm,
+        dept.perm_email,
+        dept.perm_infra,
+        JSON.stringify(dept.agents),
+        dept.system_prompt,
+        now,
+      ]
+    );
+  }
+  for (const sk of DEFAULT_AGENT_SKILLS) {
+    rawDb.run(
+      `INSERT OR REPLACE INTO agent_skills (profile, dept_id, role, skills_tags_json, source_repos_json, system_prompt, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        sk.profile,
+        sk.dept_id,
+        sk.role,
+        JSON.stringify(sk.skills_tags),
+        JSON.stringify(sk.source_repos),
+        sk.system_prompt,
+        now,
+      ]
+    );
+  }
+  db.persist();
+  db.logAudit('REPO_SKILLS_APPLIED', `Skills de los 4 repos GitHub restaurados por ${actor}`);
+  return { departments: DEFAULT_DEPARTMENTS.length, skills: DEFAULT_AGENT_SKILLS.length };
+}
+
+export function buildCombinedAgentPrompt(agentProfile: string, deptIdOverride?: string): {
+  hermesProfile: string;
+  combinedSystemPrompt: string;
+} {
+  const dir = AGENT_DIRECTORY.find((a) => a.profile === agentProfile);
+  const resolvedDeptId = deptIdOverride || dir?.dept_id || 'dept_systems';
+  const policy = getDepartmentPolicy(resolvedDeptId);
+  const skill = getAgentSkill(agentProfile);
+
+  const parts: string[] = [];
+  if (policy) {
+    parts.push(policy.system_prompt);
+    parts.push(
+      `[GOBERNANZA ACTIVA] Oficina: ${policy.code}. ${policy.name} | Autonomía: ${policy.autonomy_level.toUpperCase()} | Permisos: ERP=${policy.perm_erp}, CRM=${policy.perm_crm}, Correo=${policy.perm_email}, Infra=${policy.perm_infra}`
+    );
+  }
+  if (skill) {
+    parts.push(skill.system_prompt);
+    if (skill.source_repos.length > 0) {
+      parts.push(`[SKILL SOURCES]: ${skill.source_repos.join(', ')} (${skill.skills_tags.join(', ')})`);
+    }
+  }
+
+  return {
+    hermesProfile: dir?.hermes_profile || (agentProfile === 'legal' ? 'alex' : agentProfile || 'default'),
+    combinedSystemPrompt: parts.join('\n\n'),
+  };
+}
+
+export function exportAgentSkillMarkdown(profile: string): string {
+  const skill = getAgentSkill(profile);
+  const dir = AGENT_DIRECTORY.find((a) => a.profile === profile);
+  if (!skill) return '';
+  const policy = getDepartmentPolicy(skill.dept_id);
+  return [
+    '---',
+    `name: ${profile}`,
+    `description: "${skill.role} (${dir?.dept_name || skill.dept_id})"`,
+    `autonomy: ${policy?.autonomy_level || 'supervisado'}`,
+    `skills: [${skill.skills_tags.join(', ')}]`,
+    `sources: [${skill.source_repos.join(', ')}]`,
+    '---',
+    '',
+    skill.system_prompt,
+    '',
+    policy ? `## Política del Departamento (${policy.code}. ${policy.name})\n${policy.system_prompt}` : '',
+  ].join('\n');
 }
 
 function rowToDept(columns: string[], row: any[]): DepartmentPolicyRecord {
@@ -729,11 +1109,7 @@ async function runWorkflowPipeline(id: string): Promise<void> {
     );
     db.persist();
 
-    const agentDir = AGENT_DIRECTORY.find((a) => a.profile === step.agent_profile);
-    const hermesProfile = agentDir?.hermes_profile || 'default';
-    const systemPrompt = policy
-      ? `${policy.system_prompt}\n\nPermisos activos -> ERP: ${policy.perm_erp} | CRM: ${policy.perm_crm} | Correo: ${policy.perm_email} | Infra: ${policy.perm_infra}. Autonomía: ${policy.autonomy_level.toUpperCase()}.`
-      : '';
+    const { hermesProfile, combinedSystemPrompt } = buildCombinedAgentPrompt(step.agent_profile, step.dept_id);
 
     const prompt = [
       `Flujo Inter-Departamental: "${wf.title}"`,
@@ -747,7 +1123,7 @@ async function runWorkflowPipeline(id: string): Promise<void> {
     ].join('\n');
 
     try {
-      const res = await generateHermesReply([], prompt, hermesProfile, systemPrompt);
+      const res = await generateHermesReply([], prompt, hermesProfile, combinedSystemPrompt);
       const finishedAt = new Date().toISOString();
       step.status = 'done';
       step.output = res.reply;
@@ -841,12 +1217,9 @@ export function createInterDeptDirectMessage(input: {
   setImmediate(async () => {
     try {
       const targetPolicy = getDepartmentPolicy(input.to_dept);
-      const targetAgent = AGENT_DIRECTORY.find((a) => a.profile === input.to_agent);
-      const systemPrompt = targetPolicy
-        ? `${targetPolicy.system_prompt}\nPermisos: ERP ${targetPolicy.perm_erp}, CRM ${targetPolicy.perm_crm}, Correo ${targetPolicy.perm_email}, Infra ${targetPolicy.perm_infra}. Autonomía: ${targetPolicy.autonomy_level.toUpperCase()}.`
-        : '';
+      const { hermesProfile, combinedSystemPrompt } = buildCombinedAgentPrompt(input.to_agent, input.to_dept);
       const prompt = `Mensaje interno recibido desde ${input.from_dept} (@${input.from_agent}) dirigido a tu oficina (${targetPolicy?.name || input.to_dept}, @${input.to_agent}):\n\n"${input.message}"\n\nResponde de forma clara, accionable y dentro de tus permisos.`;
-      const reply = await generateHermesReply([], prompt, targetAgent?.hermes_profile || 'default', systemPrompt);
+      const reply = await generateHermesReply([], prompt, hermesProfile, combinedSystemPrompt);
       rawDb.run(`UPDATE inter_dept_messages SET response = ?, status = 'done' WHERE id = ?`, [reply.reply, id]);
       db.persist();
     } catch (err: any) {

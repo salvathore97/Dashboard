@@ -345,6 +345,25 @@ export const migrations: Migration[] = [
       db.run(`CREATE INDEX IF NOT EXISTS idx_inter_dept_msg_wf ON inter_dept_messages(workflow_id);`);
     },
   },
+  {
+    version: 12,
+    name: '012_create_agent_skills_table',
+    up: (db: SqlDatabase) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS agent_skills (
+          profile TEXT PRIMARY KEY,
+          dept_id TEXT NOT NULL,
+          role TEXT NOT NULL,
+          skills_tags_json TEXT NOT NULL DEFAULT '[]',
+          source_repos_json TEXT NOT NULL DEFAULT '[]',
+          system_prompt TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL
+        );
+      `);
+      // Refresh department defaults on v12 upgrade so repo-backed prompts take effect cleanly
+      db.run(`DELETE FROM department_policies;`);
+    },
+  },
 ];
 
 /**

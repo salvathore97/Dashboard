@@ -52,6 +52,11 @@ import {
   deleteInterDeptWorkflow,
   listInterDeptMessages,
   createInterDeptDirectMessage,
+  listAgentSkills,
+  updateAgentSkill,
+  applyRepoSkillDefaults,
+  buildCombinedAgentPrompt,
+  exportAgentSkillMarkdown,
 } from './server/enterprise.js';
 import {
   getCoolifyOverview,
@@ -1031,6 +1036,58 @@ app.post('/api/enterprise/messages', requireAuth, (req: Request, res: Response) 
   }
 });
 
+app.get('/api/enterprise/skills', requireAuth, (_req: Request, res: Response) => {
+  try {
+    res.json({ success: true, skills: listAgentSkills() });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al listar skills de agentes' });
+  }
+});
+
+app.put('/api/enterprise/skills/:profile', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const updated = updateAgentSkill(
+      req.params.profile,
+      {
+        role: req.body?.role,
+        skills_tags: Array.isArray(req.body?.skills_tags) ? req.body.skills_tags : undefined,
+        system_prompt: req.body?.system_prompt,
+      },
+      req.authUser?.username || 'admin'
+    );
+    if (!updated) {
+      res.status(404).json({ error: 'Perfil de agente no encontrado' });
+      return;
+    }
+    res.json({ success: true, skill: updated });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al actualizar skill del agente' });
+  }
+});
+
+app.post('/api/enterprise/skills/apply-repo-defaults', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const result = applyRepoSkillDefaults(req.authUser?.username || 'admin');
+    res.json({
+      success: true,
+      ...result,
+      departments: listDepartmentPolicies(),
+      skills: listAgentSkills(),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al restaurar skills de repositorios' });
+  }
+});
+
+app.get('/api/enterprise/skills/:profile/markdown', requireAuth, (req: Request, res: Response) => {
+  const markdown = exportAgentSkillMarkdown(req.params.profile);
+  if (!markdown) {
+    res.status(404).json({ error: 'Perfil no encontrado' });
+    return;
+  }
+  res.json({ success: true, profile: req.params.profile, markdown });
+});
+
 // ==================== AGENTS WORKFLOW & APPROVALS (HERMES + DESKRPG) ====================
 app.get('/api/agents/overview', requireAuth, async (_req: Request, res: Response) => {
   try {
@@ -1289,9 +1346,28 @@ app.get('/api/ai/status', requireAuth, async (_req: Request, res: Response) => {
 
 const handleAiChat = async (req: Request, res: Response) => {
   try {
-    const { message, history, targetId, modelOverride, temperature } = req.body;
+    const { message, history, targetId, modelOverride, temperature, agentProfile } = req.body;
     if (!message) {
       res.status(400).json({ error: 'El mensaje para Launchpad AI es requerido' });
+      return;
+    }
+
+    if (agentProfile && typeof agentProfile === 'string') {
+      const { hermesProfile, combinedSystemPrompt } = buildCombinedAgentPrompt(agentProfile.trim());
+      const { reply, provider } = await generateHermesReply(
+        Array.isArray(history) ? history : [],
+        String(message),
+        hermesProfile,
+        combinedSystemPrompt
+      );
+      res.json({
+        success: true,
+        reply,
+        toolResults: [],
+        provider: `${provider} (@${agentProfile})`,
+        services: db.getServices(),
+        stats: db.getStats(),
+      });
       return;
     }
 

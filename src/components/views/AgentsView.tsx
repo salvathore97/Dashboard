@@ -18,6 +18,9 @@ import {
   MessageSquareShare,
   ShieldCheck,
   Laptop,
+  BookOpen,
+  Copy,
+  Save,
 } from 'lucide-react';
 import { ServiceItem } from '../../types';
 import { apiFetch } from '../../utils/api';
@@ -124,6 +127,16 @@ interface DepartmentPolicy {
   agents: string[];
 }
 
+interface AgentSkillProfile {
+  profile: string;
+  dept_id: string;
+  role: string;
+  skills_tags: string[];
+  source_repos: string[];
+  system_prompt: string;
+  updated_at: string;
+}
+
 const HERMES_PROFILES = [
   { id: 'mateo', label: '@mateo — Código Full-Stack GitHub' },
   { id: 'gabriel', label: '@gabriel — DevOps & Coolify' },
@@ -141,6 +154,7 @@ const HERMES_PROFILES = [
   { id: 'sofia', label: '@sofia — Secretaria & Rutinas' },
   { id: 'alex', label: '@alex — Arquitectura de Sistemas' },
   { id: 'diana', label: '@diana — Research & Inteligencia' },
+  { id: 'legal', label: '@legal — Analista de Contratos & Legal' },
 ];
 
 const DEPT_FILTER_TABS = [
@@ -201,6 +215,12 @@ export const AgentsView: React.FC<{ services: ServiceItem[] }> = ({ services }) 
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [agentsStatus, setAgentsStatus] = useState<AgentStatusEntry[]>([]);
   const [departments, setDepartments] = useState<DepartmentPolicy[]>([]);
+  const [agentSkills, setAgentSkills] = useState<AgentSkillProfile[]>([]);
+  const [editingSkill, setEditingSkill] = useState<AgentSkillProfile | null>(null);
+  const [draftSkillPrompt, setDraftSkillPrompt] = useState('');
+  const [savingSkill, setSavingSkill] = useState(false);
+  const [syncingRepoSkills, setSyncingRepoSkills] = useState(false);
+  const [copiedProfile, setCopiedProfile] = useState<string | null>(null);
   const [workflows, setWorkflows] = useState<InterDeptWorkflow[]>([]);
   const [messages, setMessages] = useState<InterDeptMessage[]>([]);
 
@@ -230,14 +250,16 @@ export const AgentsView: React.FC<{ services: ServiceItem[] }> = ({ services }) 
 
   const loadAll = async () => {
     try {
-      const [overviewRes, entStatusRes, wfRes] = await Promise.all([
+      const [overviewRes, entStatusRes, wfRes, skillsRes] = await Promise.all([
         apiFetch('/api/agents/overview'),
         apiFetch('/api/enterprise/agents-status'),
         apiFetch('/api/enterprise/workflows'),
+        apiFetch('/api/enterprise/skills'),
       ]);
       const overviewData = await overviewRes.json();
       const entData = await entStatusRes.json();
       const wfData = await wfRes.json();
+      const skillsData = await skillsRes.json();
 
       if (overviewRes.ok) {
         setLive(overviewData.live);
@@ -251,8 +273,51 @@ export const AgentsView: React.FC<{ services: ServiceItem[] }> = ({ services }) 
         setWorkflows(wfData.workflows || []);
         setMessages(wfData.messages || []);
       }
+      if (skillsRes.ok) {
+        setAgentSkills(skillsData.skills || []);
+      }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleApplyRepoSkills = async () => {
+    setSyncingRepoSkills(true);
+    try {
+      const res = await apiFetch('/api/enterprise/skills/apply-repo-defaults', { method: 'POST' });
+      if (res.ok) {
+        await loadAll();
+      }
+    } finally {
+      setSyncingRepoSkills(false);
+    }
+  };
+
+  const handleSaveSkill = async () => {
+    if (!editingSkill) return;
+    setSavingSkill(true);
+    try {
+      const res = await apiFetch(`/api/enterprise/skills/${editingSkill.profile}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ system_prompt: draftSkillPrompt }),
+      });
+      if (res.ok) {
+        setEditingSkill(null);
+        await loadAll();
+      }
+    } finally {
+      setSavingSkill(false);
+    }
+  };
+
+  const handleCopySkillMd = async (profile: string) => {
+    const res = await apiFetch(`/api/enterprise/skills/${profile}/markdown`);
+    const data = await res.json();
+    if (res.ok && data.markdown) {
+      await navigator.clipboard.writeText(data.markdown);
+      setCopiedProfile(profile);
+      setTimeout(() => setCopiedProfile(null), 2500);
     }
   };
 
@@ -468,7 +533,7 @@ export const AgentsView: React.FC<{ services: ServiceItem[] }> = ({ services }) 
           { id: 'a2a', label: '1. Flujos Inter-Departamentales (A2A)' },
           { id: 'office', label: '2. Oficina de Agentes en Vivo (6 Estados)' },
           { id: 'tasks', label: '3. Tareas Individuales & Aprobaciones' },
-          { id: 'governance', label: '4. Matriz de Permisos & Autonomía' },
+          { id: 'governance', label: '4. Permisos & Skills de Agentes' },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -969,61 +1034,166 @@ export const AgentsView: React.FC<{ services: ServiceItem[] }> = ({ services }) 
         </div>
       )}
 
-      {/* SECTION 4: GOVERNANCE & PERMISSIONS MATRIX */}
+      {/* SECTION 4: GOVERNANCE, PERMISSIONS MATRIX & AGENT SKILLS REPOS */}
       {activeSection === 'governance' && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              Matriz de Permisos por Departamento & Niveles de Autonomía
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              1. Autónomo (investiga y prepara sin esperar) · 2. Supervisado (prepara y requiere aprobación) · 3. Restringido (solo consulta y recomienda).
-            </p>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500 uppercase tracking-wider">
-                  <th className="py-2.5 pr-4">Departamento</th>
-                  <th className="py-2.5 px-3">ERP</th>
-                  <th className="py-2.5 px-3">CRM</th>
-                  <th className="py-2.5 px-3">Correo</th>
-                  <th className="py-2.5 px-3">Infraestructura</th>
-                  <th className="py-2.5 px-3">Autonomía</th>
-                  <th className="py-2.5 pl-3">Agentes</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {departments.map((d) => (
-                  <tr key={d.id} className="hover:bg-slate-50">
-                    <td className="py-3 pr-4 font-bold text-slate-900">
-                      {d.code}. {d.name}
-                    </td>
-                    <td className="py-3 px-3 font-semibold">{d.perm_erp}</td>
-                    <td className="py-3 px-3 font-semibold">{d.perm_crm}</td>
-                    <td className="py-3 px-3 font-semibold">{d.perm_email}</td>
-                    <td className="py-3 px-3 font-semibold">{d.perm_infra}</td>
-                    <td className="py-3 px-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${
-                          d.autonomy_level === 'autonomo'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : d.autonomy_level === 'supervisado'
-                              ? 'bg-amber-50 text-amber-700'
-                              : 'bg-rose-50 text-rose-700'
-                        }`}
-                      >
-                        {d.autonomy_level}
-                      </span>
-                    </td>
-                    <td className="py-3 pl-3 font-mono text-slate-600">
-                      {d.agents.map((a) => `@${a}`).join(', ')}
-                    </td>
+        <div className="space-y-6">
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  Matriz de Permisos por Departamento & Niveles de Autonomía
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  1. Autónomo (investiga y prepara sin esperar) · 2. Supervisado (prepara y requiere aprobación) · 3. Restringido (solo consulta y recomienda).
+                </p>
+              </div>
+              <button
+                onClick={handleApplyRepoSkills}
+                disabled={syncingRepoSkills}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingRepoSkills ? 'animate-spin' : ''}`} />
+                {syncingRepoSkills ? 'Aplicando Skills...' : 'Aplicar Playbooks de Repos GitHub'}
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500 uppercase tracking-wider">
+                    <th className="py-2.5 pr-4">Departamento</th>
+                    <th className="py-2.5 px-3">ERP</th>
+                    <th className="py-2.5 px-3">CRM</th>
+                    <th className="py-2.5 px-3">Correo</th>
+                    <th className="py-2.5 px-3">Infraestructura</th>
+                    <th className="py-2.5 px-3">Autonomía</th>
+                    <th className="py-2.5 pl-3">Agentes</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {departments.map((d) => (
+                    <tr key={d.id} className="hover:bg-slate-50">
+                      <td className="py-3 pr-4 font-bold text-slate-900">
+                        {d.code}. {d.name}
+                      </td>
+                      <td className="py-3 px-3 font-semibold">{d.perm_erp}</td>
+                      <td className="py-3 px-3 font-semibold">{d.perm_crm}</td>
+                      <td className="py-3 px-3 font-semibold">{d.perm_email}</td>
+                      <td className="py-3 px-3 font-semibold">{d.perm_infra}</td>
+                      <td className="py-3 px-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${
+                            d.autonomy_level === 'autonomo'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : d.autonomy_level === 'supervisado'
+                                ? 'bg-amber-50 text-amber-700'
+                                : 'bg-rose-50 text-rose-700'
+                          }`}
+                        >
+                          {d.autonomy_level}
+                        </span>
+                      </td>
+                      <td className="py-3 pl-3 font-mono text-slate-600">
+                        {d.agents.map((a) => `@${a}`).join(', ')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Per-Agent Specialized Skills Catalog */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-indigo-600" />
+                Skills Especializados por Agente (Cargados desde tus Repositorios GitHub)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Fuentes activas: <span className="font-mono">lawve-ai/awesome-legal-skills</span>, <span className="font-mono">evolsb/claude-legal-skill</span>, <span className="font-mono">VoltAgent/awesome-claude-code-subagents</span> y <span className="font-mono">heilcheng/awesome-agent-skills</span>.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {agentSkills.map((sk) => {
+                const isEditingThis = editingSkill?.profile === sk.profile;
+                return (
+                  <div key={sk.profile} className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-extrabold text-sm text-slate-900">
+                          @{sk.profile} <span className="font-normal text-slate-500">· {sk.role}</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {sk.skills_tags.map((tag) => (
+                            <span key={tag} className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-bold">
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={() => handleCopySkillMd(sk.profile)}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-[11px] font-bold text-slate-700 inline-flex items-center gap-1"
+                          title="Copiar SKILL.md para Claude Code / Hermes"
+                        >
+                          <Copy className="w-3 h-3" />
+                          {copiedProfile === sk.profile ? 'Copiado' : 'SKILL.md'}
+                        </button>
+                        <button
+                          onClick={() => {
+                            if (isEditingThis) {
+                              setEditingSkill(null);
+                            } else {
+                              setEditingSkill(sk);
+                              setDraftSkillPrompt(sk.system_prompt);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-bold"
+                        >
+                          {isEditingThis ? 'Cerrar' : 'Editar'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {sk.source_repos.map((repo) => (
+                        <span key={repo} className="text-[10px] font-mono text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded">
+                          {repo}
+                        </span>
+                      ))}
+                    </div>
+
+                    {isEditingThis ? (
+                      <div className="space-y-2 pt-1">
+                        <textarea
+                          rows={6}
+                          value={draftSkillPrompt}
+                          onChange={(e) => setDraftSkillPrompt(e.target.value)}
+                          className="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-mono text-[11px]"
+                        />
+                        <div className="flex justify-end">
+                          <button
+                            onClick={handleSaveSkill}
+                            disabled={savingSkill}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            {savingSkill ? 'Guardando...' : 'Guardar Skill'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <pre className="p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] font-mono text-slate-700 whitespace-pre-wrap max-h-32 overflow-y-auto">
+                        {sk.system_prompt}
+                      </pre>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -1053,6 +1223,23 @@ export const AgentsView: React.FC<{ services: ServiceItem[] }> = ({ services }) 
               <div className="text-slate-600">{selectedAgentModal.current_task}</div>
               <div className="text-slate-400 font-mono">Motor IA: {selectedAgentModal.model_hint}</div>
             </div>
+
+            {(() => {
+              const sk = agentSkills.find((s) => s.profile === selectedAgentModal.profile);
+              if (!sk) return null;
+              return (
+                <div className="p-3 rounded-xl bg-indigo-50/50 border border-indigo-200 text-xs space-y-1.5">
+                  <div className="font-bold text-indigo-900">Skills Activos ({sk.source_repos.join(', ')})</div>
+                  <div className="flex flex-wrap gap-1">
+                    {sk.skills_tags.map((tag) => (
+                      <span key={tag} className="px-2 py-0.5 rounded bg-white border border-indigo-200 text-[10px] font-mono text-indigo-700 font-bold">
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-4 gap-2 text-xs">
               <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-center">

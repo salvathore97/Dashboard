@@ -3,6 +3,7 @@ import { db } from './db.js';
 import { getDecryptedConnectionsByType, listSafeConnections } from './vault.js';
 import { generateHermesReply } from './crm.js';
 import { getCoolifyAppDetailsByUrl, deployCoolifyApp } from './coolify.js';
+import { buildCombinedAgentPrompt } from './enterprise.js';
 
 export type AgentTaskStatus =
   | 'working'
@@ -93,7 +94,8 @@ async function runAgentTaskInBackground(taskId: string) {
       : '';
     const fullPrompt = `${contextPrefix}Tarea asignada: ${task.title}\nInstrucciones: ${task.prompt}\n\nGenera un plan concreto o borrador listo para aprobación humana.`;
 
-    const { reply } = await generateHermesReply([], fullPrompt, task.agent_profile);
+    const { hermesProfile, combinedSystemPrompt } = buildCombinedAgentPrompt(task.agent_profile);
+    const { reply } = await generateHermesReply([], fullPrompt, hermesProfile, combinedSystemPrompt);
     const now = new Date().toISOString();
     rawDb.run(
       `UPDATE agent_tasks SET status = 'pending_approval', agent_output = ?, updated_at = ? WHERE id = ?`,

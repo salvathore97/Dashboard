@@ -284,6 +284,7 @@ export const DepartmentView: React.FC<DepartmentViewProps> = ({ department, serv
 
   const [policy, setPolicy] = useState<DepartmentPolicy | null>(null);
   const [agentStatuses, setAgentStatuses] = useState<AgentLiveInfo[]>([]);
+  const [agentSkills, setAgentSkills] = useState<Array<{ profile: string; skills_tags: string[]; source_repos: string[] }>>([]);
   const [a2aMessages, setA2aMessages] = useState<InterDeptMessage[]>([]);
 
   // Policy edit state
@@ -306,12 +307,14 @@ export const DepartmentView: React.FC<DepartmentViewProps> = ({ department, serv
 
   const loadEnterpriseContext = async () => {
     try {
-      const [statusRes, msgRes] = await Promise.all([
+      const [statusRes, msgRes, skillsRes] = await Promise.all([
         apiFetch('/api/enterprise/agents-status'),
         apiFetch('/api/enterprise/messages'),
+        apiFetch('/api/enterprise/skills'),
       ]);
       const statusData = await statusRes.json();
       const msgData = await msgRes.json();
+      const skillsData = await skillsRes.json();
 
       if (statusRes.ok) {
         const policies: DepartmentPolicy[] = statusData.departments || [];
@@ -328,6 +331,9 @@ export const DepartmentView: React.FC<DepartmentViewProps> = ({ department, serv
         setAgentStatuses(
           (statusData.agents || []).filter((a: AgentLiveInfo) => a.dept_id === cfg.policyId)
         );
+      }
+      if (skillsRes.ok) {
+        setAgentSkills(skillsData.skills || []);
       }
       if (msgRes.ok) {
         const msgs: InterDeptMessage[] = msgData.messages || [];
@@ -547,6 +553,19 @@ export const DepartmentView: React.FC<DepartmentViewProps> = ({ department, serv
                     </span>
                   </div>
                   <div className="text-xs text-slate-600 mt-1 font-medium">{ag.role}</div>
+                  {(() => {
+                    const sk = agentSkills.find((s) => s.profile === ag.id);
+                    if (!sk?.skills_tags?.length) return null;
+                    return (
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {sk.skills_tags.slice(0, 3).map((tag) => (
+                          <span key={tag} className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-mono font-semibold">
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    );
+                  })()}
                   {live?.current_task && (
                     <div className="text-[11px] text-slate-400 mt-1 truncate">{live.current_task}</div>
                   )}
