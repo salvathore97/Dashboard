@@ -47,7 +47,7 @@ const SENDER_OPTIONS = [
   'info@salvathore.lat',
 ];
 
-export const EmailView: React.FC = () => {
+export const EmailView: React.FC<{ onOpenConnections?: () => void }> = ({ onOpenConnections }) => {
   const [emails, setEmails] = useState<EmailItem[]>([]);
   const [resendConfigured, setResendConfigured] = useState(false);
   const [senderDefault, setSenderDefault] = useState('compras@salvathore.lat');
@@ -223,15 +223,19 @@ export const EmailView: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <span
-            className={`px-3 py-1 rounded-full text-xs font-mono font-bold border ${
-              resendConfigured
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                : 'bg-amber-50 text-amber-800 border-amber-200'
-            }`}
-          >
-            Resend Envío: {resendConfigured ? '● Activo' : '○ Falta en Bóveda'}
-          </span>
+          {resendConfigured ? (
+            <span className="px-3 py-1 rounded-full text-xs font-mono font-bold border bg-emerald-50 text-emerald-700 border-emerald-200">
+              Resend Envío: ● Activo
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenConnections}
+              className="px-3 py-1 rounded-full text-xs font-mono font-bold border bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300 cursor-pointer"
+            >
+              Resend Envío: ○ Configurar en Bóveda →
+            </button>
+          )}
           <button
             onClick={() => {
               setCompMode('outbound');
@@ -303,7 +307,9 @@ export const EmailView: React.FC = () => {
                           ? 'bg-indigo-50 text-indigo-700'
                           : em.status === 'drafting'
                             ? 'bg-sky-50 text-sky-700'
-                            : 'bg-amber-50 text-amber-700'
+                            : em.status === 'error'
+                              ? 'bg-rose-50 text-rose-700'
+                              : 'bg-amber-50 text-amber-700'
                     }`}
                   >
                     {em.status === 'sent'
@@ -312,7 +318,9 @@ export const EmailView: React.FC = () => {
                         ? 'Borrador IA'
                         : em.status === 'drafting'
                           ? 'Redactando...'
-                          : 'Nuevo'}
+                          : em.status === 'error'
+                            ? 'Error IA'
+                            : 'Nuevo'}
                   </span>
                 </div>
                 <div className="text-xs font-bold text-slate-800 truncate">{em.subject}</div>

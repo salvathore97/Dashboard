@@ -902,7 +902,7 @@ export default function App() {
           {currentTab === 'n8n' && <N8nView />}
 
           {/* TAB: CORREO & BORRADORES */}
-          {currentTab === 'email' && <EmailView />}
+          {currentTab === 'email' && <EmailView onOpenConnections={() => setCurrentTab('connections')} />}
 
           {/* TABS: COMPANY DEPARTMENTS */}
           {(currentTab === 'dept_sales' ||

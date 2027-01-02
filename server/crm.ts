@@ -96,12 +96,13 @@ export async function generateHermesReply(
   const hermesConn = getDecryptedConnectionsByType('hermes')[0];
   const systemText =
     customSystemPrompt.trim() ||
-    `Eres el agente "${hermesProfile}" de Hermes atendiendo un CRM en Chatwoot. Responde en español de forma clara, amable, útil y directa para el cliente.`;
+    `Eres el agente "${hermesProfile}" de Hermes atendiendo Salvathore Group. Responde en español de forma clara, amable, útil y directa.`;
+  const attemptErrors: string[] = [];
 
   if (hermesConn && hermesConn.base_url && hermesConn.secret) {
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 35000);
+      const timeoutId = setTimeout(() => controller.abort(), 25000);
       const res = await fetch(`${hermesConn.base_url}/v1/chat/completions`, {
         method: 'POST',
         signal: controller.signal,
@@ -126,26 +127,33 @@ export async function generateHermesReply(
         if (content) {
           return { reply: content, provider: `hermes:${hermesProfile}` };
         }
+      } else {
+        attemptErrors.push(`Hermes HTTP ${res.status}`);
       }
-    } catch {
-      // fallback to Ollama via processAiChat
+    } catch (err: any) {
+      attemptErrors.push(`Hermes: ${err?.name === 'AbortError' ? 'timeout' : err?.message || 'error'}`);
     }
   }
 
-  // Fallback 1: Direct Ollama /api/chat (without Launchpad URL tools so it answers any prompt)
+  // Fallback 1: Direct Ollama /api/chat (think:false + compact num_ctx for fast reliable replies)
   try {
     const { baseUrl, model } = getOllamaConfig();
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 45000);
+    const timeoutId = setTimeout(() => controller.abort(), 65000);
     const res = await fetch(`${baseUrl}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
       body: JSON.stringify({
         model,
+        think: false,
         stream: false,
+        options: {
+          num_ctx: 8192,
+          temperature: 0.4,
+        },
         messages: [
-          { role: 'system', content: systemText },
+          { role: 'system', content: systemText.slice(0, 3500) },
           ...messagesHistory.slice(-6),
           { role: 'user', content: userPrompt },
         ],
@@ -157,13 +165,93 @@ export async function generateHermesReply(
       if (d?.message?.content) {
         return { reply: d.message.content, provider: `ollama:${model}` };
       }
+    } else {
+      attemptErrors.push(`Ollama HTTP ${res.status}`);
     }
-  } catch {
-    // ignore
+  } catch (err: any) {
+    attemptErrors.push(`Ollama: ${err?.name === 'AbortError' ? 'timeout >65s' : err?.message || 'error'}`);
+  }
+
+  // Fallback 2: Google Gemini from encrypted Vault
+  const geminiConn = getDecryptedConnectionsByType('gemini')[0];
+  if (geminiConn && geminiConn.secret) {
+    const gModel = geminiConn.model || 'gemini-2.5-flash';
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(gModel)}:generateContent?key=${encodeURIComponent(geminiConn.secret)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(30000),
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemText }] },
+            contents: [
+              ...messagesHistory.slice(-6).map((m) => ({
+                role: m.role === 'assistant' ? 'model' : 'user',
+                parts: [{ text: m.content }],
+              })),
+              { role: 'user', parts: [{ text: userPrompt }] },
+            ],
+            generationConfig: { temperature: 0.4 },
+          }),
+        }
+      );
+      if (res.ok) {
+        const d: any = await res.json();
+        const txt = d?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (txt) {
+          return { reply: txt, provider: `gemini:${gModel}` };
+        }
+      } else {
+        attemptErrors.push(`Gemini HTTP ${res.status}`);
+      }
+    } catch (err: any) {
+      attemptErrors.push(`Gemini: ${err?.message || 'error'}`);
+    }
+  }
+
+  // Fallback 3: OpenRouter / OpenAI from encrypted Vault
+  const altConn =
+    getDecryptedConnectionsByType('openrouter')[0] ||
+    getDecryptedConnectionsByType('openai')[0];
+  if (altConn && altConn.secret) {
+    const endpointBase =
+      (altConn.base_url || '').replace(/\/+$/, '') ||
+      (altConn.type === 'openrouter' ? 'https://openrouter.ai/api/v1' : 'https://api.openai.com/v1');
+    const altModel = altConn.model || (altConn.type === 'openrouter' ? 'openai/gpt-4o-mini' : 'gpt-4o-mini');
+    try {
+      const res = await fetch(`${endpointBase}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${altConn.secret}`,
+        },
+        signal: AbortSignal.timeout(30000),
+        body: JSON.stringify({
+          model: altModel,
+          messages: [
+            { role: 'system', content: systemText },
+            ...messagesHistory.slice(-6),
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+      });
+      if (res.ok) {
+        const d: any = await res.json();
+        const txt = d?.choices?.[0]?.message?.content;
+        if (txt) {
+          return { reply: txt, provider: `${altConn.type}:${altModel}` };
+        }
+      } else {
+        attemptErrors.push(`${altConn.type} HTTP ${res.status}`);
+      }
+    } catch (err: any) {
+      attemptErrors.push(`${altConn.type}: ${err?.message || 'error'}`);
+    }
   }
 
   return {
-    reply: `No se pudo obtener respuesta de Hermes ni de Ollama en este momento.`,
+    reply: `No se pudo obtener respuesta automática (${attemptErrors.join(' | ') || 'sin proveedor disponible'}).`,
     provider: 'deterministic-fallback',
   };
 }

@@ -181,11 +181,12 @@ export async function generateEmailAiDraft(id: string, agentOverride?: string): 
   ].join('\n');
 
   try {
-    const { reply } = await generateHermesReply([], prompt, hermesProfile, combinedSystemPrompt);
+    const { reply, provider } = await generateHermesReply([], prompt, hermesProfile, combinedSystemPrompt);
     const now = new Date().toISOString();
+    const nextStatus = provider === 'deterministic-fallback' ? 'error' : 'draft_ready';
     rawDb.run(
-      `UPDATE email_messages SET ai_draft = ?, status = 'draft_ready', updated_at = ? WHERE id = ?`,
-      [reply, now, id]
+      `UPDATE email_messages SET ai_draft = ?, status = ?, updated_at = ? WHERE id = ?`,
+      [reply, nextStatus, now, id]
     );
     db.persist();
     return getEmailMessage(id);
