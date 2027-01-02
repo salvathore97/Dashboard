@@ -70,6 +70,9 @@ import {
   sendEmailViaResend,
   deleteEmailMessage,
   getResendMeta,
+  listEmailSignatures,
+  updateEmailSignature,
+  renderEmailSignatureHtml,
 } from './server/email.js';
 import {
   getCoolifyOverview,
@@ -1158,10 +1161,32 @@ app.get('/api/email/messages', requireAuth, (_req: Request, res: Response) => {
     res.json({
       success: true,
       emails: listEmailMessages(60),
+      signatures: listEmailSignatures(),
       ...getResendMeta(),
     });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Error cargando correos' });
+  }
+});
+
+app.get('/api/email/signatures', requireAuth, (_req: Request, res: Response) => {
+  try {
+    res.json({ success: true, signatures: listEmailSignatures() });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error cargando firmas' });
+  }
+});
+
+app.put('/api/email/signatures/:profile', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const updated = updateEmailSignature(req.params.profile, req.body || {}, req.authUser?.username || 'admin');
+    if (!updated) {
+      res.status(404).json({ error: 'Firma no encontrada' });
+      return;
+    }
+    res.json({ success: true, signature: updated, html: renderEmailSignatureHtml(updated) });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error actualizando firma' });
   }
 });
 
@@ -1211,6 +1236,7 @@ app.post('/api/email/messages/:id/send', requireAuth, async (req: AuthenticatedR
       subject: String(req.body?.subject || ''),
       body_text: String(req.body?.body_text || ''),
       agent_profile: req.body?.agent_profile,
+      include_signature: req.body?.include_signature !== false,
     },
     req.authUser?.username || 'admin'
   );

@@ -425,6 +425,25 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 17,
+    name: '017_create_email_signatures_table',
+    up: (db: SqlDatabase) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS email_signatures (
+          profile TEXT PRIMARY KEY,
+          full_name TEXT NOT NULL,
+          title TEXT NOT NULL,
+          email TEXT NOT NULL,
+          phone TEXT NOT NULL,
+          website TEXT NOT NULL,
+          company_note TEXT NOT NULL,
+          dept_id TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 /**

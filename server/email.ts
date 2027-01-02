@@ -21,6 +21,151 @@ export interface EmailMessageRecord {
   updated_at: string;
 }
 
+export interface EmailSignatureRecord {
+  profile: string;
+  full_name: string;
+  title: string;
+  email: string;
+  phone: string;
+  website: string;
+  company_note: string;
+  dept_id: string;
+  updated_at: string;
+}
+
+const DEFAULT_SIGNATURES: Omit<EmailSignatureRecord, 'updated_at'>[] = [
+  { profile: 'sofia', full_name: 'Sofía Rodríguez', title: 'Secretaría Ejecutiva & Orquestadora Central', email: 'contacto@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_admin' },
+  { profile: 'victor', full_name: 'Víctor Méndez', title: 'Director Financiero (CFO) & Contabilidad', email: 'admin@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_admin' },
+  { profile: 'marcos', full_name: 'Marcos Peña', title: 'Director de Compras & Sourcing', email: 'compras@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_procurement' },
+  { profile: 'rodrigo', full_name: 'Rodrigo Santana', title: 'Analista de Proveedores & Cotizador', email: 'compras@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_procurement' },
+  { profile: 'daniel', full_name: 'Daniel Castro', title: 'Coordinador de Logística & Inventarios', email: 'compras@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_procurement' },
+  { profile: 'valeria', full_name: 'Valeria Morales', title: 'Ejecutiva de Ventas & Presupuestos', email: 'ventas@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_sales' },
+  { profile: 'jorge', full_name: 'Jorge Guzmán', title: 'Especialista de Atención al Cliente (Print OS)', email: 'ventas@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_sales' },
+  { profile: 'lucas', full_name: 'Lucas Vargas', title: 'Ejecutivo de Seguimiento Comercial', email: 'ventas@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_sales' },
+  { profile: 'camila', full_name: 'Camila Herrera', title: 'Directora de Marketing & Estrategia Comercial', email: 'marketing@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_commercial' },
+  { profile: 'elena', full_name: 'Elena Ruiz', title: 'Creadora de Contenido & Copywriting', email: 'marketing@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_commercial' },
+  { profile: 'steven', full_name: 'Steven Núñez', title: 'Editor SEO & Publicación Digital', email: 'marketing@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_commercial' },
+  { profile: 'diana', full_name: 'Diana Cruz', title: 'Investigadora de Mercado & Inteligencia', email: 'marketing@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_commercial' },
+  { profile: 'gabriel', full_name: 'Gabriel Torres', title: 'Ingeniero DevOps & Infraestructura Cloud', email: 'sistemas@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_systems' },
+  { profile: 'mateo', full_name: 'Mateo Reyes', title: 'Ingeniero Full-Stack & Mantenimiento', email: 'sistemas@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_systems' },
+  { profile: 'alex', full_name: 'Alex Paredes', title: 'Arquitecto de Sistemas & Soluciones', email: 'sistemas@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_systems' },
+  { profile: 'nicolas', full_name: 'Nicolás Jiménez', title: 'Auditor QA & Seguridad Informática', email: 'sistemas@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_systems' },
+  { profile: 'legal', full_name: 'Dirección Legal Corporativa', title: 'Analista de Contratos & Cumplimiento (República Dominicana)', email: 'legal@salvathore.lat', phone: '+1 (809) 555-0100', website: 'https://salvathore.site/', company_note: 'Este mensaje y sus archivos adjuntos son confidenciales y para uso exclusivo de Salvathore Group, S.R.L.', dept_id: 'dept_legal' },
+];
+
+export function ensureDefaultSignatures(): void {
+  const rawDb = getDb();
+  try {
+    const countRes = rawDb.exec('SELECT COUNT(*) FROM email_signatures');
+    const count = Number(countRes[0]?.values[0]?.[0] || 0);
+    if (count >= DEFAULT_SIGNATURES.length) return;
+    const now = new Date().toISOString();
+    for (const s of DEFAULT_SIGNATURES) {
+      rawDb.run(
+        `INSERT OR IGNORE INTO email_signatures (profile, full_name, title, email, phone, website, company_note, dept_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [s.profile, s.full_name, s.title, s.email, s.phone, s.website, s.company_note, s.dept_id, now]
+      );
+    }
+    db.persist();
+  } catch {
+    /* migration v17 creates table */
+  }
+}
+
+function rowToSignature(columns: string[], row: any[]): EmailSignatureRecord {
+  const obj: Record<string, any> = {};
+  columns.forEach((c, i) => { obj[c] = row[i]; });
+  return {
+    profile: String(obj.profile),
+    full_name: String(obj.full_name),
+    title: String(obj.title),
+    email: String(obj.email),
+    phone: String(obj.phone),
+    website: String(obj.website),
+    company_note: String(obj.company_note),
+    dept_id: String(obj.dept_id),
+    updated_at: String(obj.updated_at || ''),
+  };
+}
+
+export function listEmailSignatures(): EmailSignatureRecord[] {
+  ensureDefaultSignatures();
+  const rawDb = getDb();
+  const res = rawDb.exec(
+    `SELECT profile, full_name, title, email, phone, website, company_note, dept_id, updated_at
+     FROM email_signatures ORDER BY dept_id ASC, full_name ASC`
+  );
+  if (!res[0]) return [];
+  return res[0].values.map((r) => rowToSignature(res[0].columns, r));
+}
+
+export function getEmailSignature(profile: string): EmailSignatureRecord | null {
+  ensureDefaultSignatures();
+  const rawDb = getDb();
+  const safe = profile.replace(/'/g, "''");
+  const res = rawDb.exec(
+    `SELECT profile, full_name, title, email, phone, website, company_note, dept_id, updated_at
+     FROM email_signatures WHERE profile = '${safe}'`
+  );
+  if (!res[0]?.values[0]) return null;
+  return rowToSignature(res[0].columns, res[0].values[0]);
+}
+
+export function updateEmailSignature(
+  profile: string,
+  patch: Partial<Omit<EmailSignatureRecord, 'profile' | 'dept_id' | 'updated_at'>>,
+  actor = 'admin'
+): EmailSignatureRecord | null {
+  const existing = getEmailSignature(profile);
+  if (!existing) return null;
+  const now = new Date().toISOString();
+  const rawDb = getDb();
+  rawDb.run(
+    `UPDATE email_signatures SET full_name = ?, title = ?, email = ?, phone = ?, website = ?, company_note = ?, updated_at = ? WHERE profile = ?`,
+    [
+      patch.full_name !== undefined ? String(patch.full_name).trim() : existing.full_name,
+      patch.title !== undefined ? String(patch.title).trim() : existing.title,
+      patch.email !== undefined ? String(patch.email).trim() : existing.email,
+      patch.phone !== undefined ? String(patch.phone).trim() : existing.phone,
+      patch.website !== undefined ? String(patch.website).trim() : existing.website,
+      patch.company_note !== undefined ? String(patch.company_note).trim() : existing.company_note,
+      now,
+      profile,
+    ]
+  );
+  db.persist();
+  db.logAudit('EMAIL_SIGNATURE_UPDATED', `Firma de @${profile} actualizada por ${actor}`);
+  return getEmailSignature(profile);
+}
+
+export function renderEmailSignatureHtml(sig: EmailSignatureRecord): string {
+  const esc = (v: string) =>
+    String(v || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  const cleanWeb = sig.website.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  const hrefWeb = /^https?:\/\//i.test(sig.website) ? sig.website : `https://${sig.website}`;
+  return `<table cellpadding="0" cellspacing="0" border="0" style="margin-top:24px;padding-top:16px;border-top:1px solid #e2e8f0;font-family:Arial,Helvetica,sans-serif;max-width:600px;width:100%;">
+  <tr>
+    <td style="vertical-align:middle;width:78px;padding-right:16px;">
+      <img src="https://dashboard.salvathore.lat/sg-logo.png" alt="SG" width="66" height="66" style="display:block;border-radius:50%;background:#f1f5f9;border:1px solid #e2e8f0;" />
+    </td>
+    <td style="border-left:2px solid #c25e00;padding-left:16px;vertical-align:top;">
+      <div style="font-size:16px;font-weight:700;color:#0f172a;line-height:1.25;">${esc(sig.full_name)}</div>
+      <div style="font-size:12px;font-weight:700;color:#b45309;margin-top:2px;margin-bottom:8px;">${esc(sig.title)}</div>
+      <div style="font-size:12px;color:#475569;line-height:1.55;">
+        <div>&#9993;&#65039; E-mail: <a href="mailto:${esc(sig.email)}" style="color:#0369a1;text-decoration:none;font-weight:600;">${esc(sig.email)}</a></div>
+        <div>&#128222; Tel: <a href="tel:${esc(sig.phone.replace(/[^+\d]/g, ''))}" style="color:#0369a1;text-decoration:none;font-weight:600;">${esc(sig.phone)}</a></div>
+        <div>&#127760; Web: <a href="${esc(hrefWeb)}" target="_blank" style="color:#0369a1;text-decoration:none;font-weight:600;">${esc(cleanWeb)}</a></div>
+      </div>
+      <div style="margin-top:8px;font-size:11px;font-style:italic;color:#64748b;">&#128274; ${esc(sig.company_note)}</div>
+    </td>
+  </tr>
+</table>`;
+}
+
 function getDb() {
   const raw = db.getRawDb();
   if (!raw) throw new Error('Base de datos SQLite no inicializada');
@@ -209,6 +354,7 @@ export async function sendEmailViaResend(
     subject: string;
     body_text: string;
     agent_profile?: string;
+    include_signature?: boolean;
   },
   actor = 'admin'
 ): Promise<{ ok: boolean; resend_id?: string; error?: string; email?: EmailMessageRecord | null }> {
@@ -221,8 +367,10 @@ export async function sendEmailViaResend(
     return { ok: false, error: 'Resend API Key no configurada en Bóveda & Conexiones.' };
   }
 
-  const fromEmail = (payload.from_email || defaultFrom).trim();
-  const formattedFrom = fromEmail.includes('<') ? fromEmail : `Salvathore Group <${fromEmail}>`;
+  const sig = payload.agent_profile ? getEmailSignature(payload.agent_profile) : null;
+  const fromEmail = (payload.from_email || sig?.email || defaultFrom).trim();
+  const displayName = sig?.full_name || 'Salvathore Group';
+  const formattedFrom = fromEmail.includes('<') ? fromEmail : `${displayName} <${fromEmail}>`;
   const toEmail = payload.to_email.trim();
   const subject = payload.subject.trim();
   const textBody = payload.body_text.trim();
@@ -232,10 +380,14 @@ export async function sendEmailViaResend(
   }
 
   try {
-    const html = `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#0f172a;max-width:640px">${textBody
+    const useSig = payload.include_signature !== false && sig !== null;
+    const sigHtml = useSig && sig ? renderEmailSignatureHtml(sig) : '';
+    const sigText = useSig && sig ? `\n\n--\n${sig.full_name}\n${sig.title}\nE-mail: ${sig.email} | Tel: ${sig.phone} | Web: ${sig.website}\n${sig.company_note}` : '';
+
+    const html = `<div style="font-family:Arial,Helvetica,sans-serif;line-height:1.6;color:#0f172a;max-width:640px">${textBody
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
-      .replace(/\n/g, '<br/>')}</div>`;
+      .replace(/\n/g, '<br/>')}${sigHtml}</div>`;
 
     const res = await fetch(`${apiBase}/emails`, {
       method: 'POST',
@@ -248,7 +400,7 @@ export async function sendEmailViaResend(
         from: formattedFrom,
         to: [toEmail],
         subject,
-        text: textBody,
+        text: `${textBody}${sigText}`,
         html,
       }),
     });
