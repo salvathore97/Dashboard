@@ -701,6 +701,13 @@ class DashboardDatabase {
     return { id, name, key, created_at: now };
   }
 
+  public deleteApiKey(id: string): void {
+    if (!this.db) return;
+    this.db.run(`DELETE FROM api_keys WHERE id = ?`, [id]);
+    this.persist();
+    this.logAudit('API_KEY_DELETED', `Clave API ${id} eliminada`);
+  }
+
   // Folder CRUD operations
   public getFolders(): FolderRecord[] {
     if (!this.db) return [];

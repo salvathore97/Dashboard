@@ -1687,6 +1687,11 @@ app.post('/api/keys', requireAuth, requireAdmin, (req: Request, res: Response) =
   res.status(201).json({ success: true, key: newKey });
 });
 
+app.delete('/api/keys/:id', requireAuth, requireAdmin, (req: Request, res: Response) => {
+  db.deleteApiKey(req.params.id);
+  res.json({ success: true });
+});
+
 // ==================== FRONTEND SERVING (VITE / STATIC) ====================
 const isProduction = process.env.NODE_ENV === 'production';
 const distPath = path.resolve(process.cwd(), 'dist');

@@ -14,6 +14,8 @@ import {
   Check,
   X,
   History,
+  KeyRound,
+  Copy,
 } from 'lucide-react';
 import { CategoryItem } from '../../types';
 import { apiFetch } from '../../utils/api';
@@ -61,8 +63,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [editingCatColor, setEditingCatColor] = useState('slate');
   const [catMessage, setCatMessage] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<Array<{ id: string; action: string; details: string; timestamp: string }>>([]);
+  const [apiKeys, setApiKeys] = useState<Array<{ id: string; name: string; key: string; created_at: string }>>([]);
+  const [newKeyName, setNewKeyName] = useState('');
+  const [creatingKey, setCreatingKey] = useState(false);
+  const [copiedKeyId, setCopiedKeyId] = useState<string | null>(null);
+
+  const loadKeys = () => {
+    apiFetch('/api/keys')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && Array.isArray(d.keys)) setApiKeys(d.keys);
+      })
+      .catch(() => {});
+  };
 
   useEffect(() => {
+    loadKeys();
     apiFetch('/api/audit')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -70,6 +86,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       })
       .catch(() => {});
   }, []);
+
+  const handleCreateApiKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingKey(true);
+    try {
+      const res = await apiFetch('/api/keys', {
+        method: 'POST',
+        body: JSON.stringify({ name: newKeyName.trim() || 'n8n Automation' }),
+      });
+      if (res.ok) {
+        setNewKeyName('');
+        loadKeys();
+      }
+    } finally {
+      setCreatingKey(false);
+    }
+  };
+
+  const handleDeleteApiKey = async (id: string) => {
+    await apiFetch(`/api/keys/${id}`, { method: 'DELETE' });
+    loadKeys();
+  };
+
+  const handleCopyApiKey = async (id: string, keyVal: string) => {
+    await navigator.clipboard.writeText(keyVal);
+    setCopiedKeyId(id);
+    setTimeout(() => setCopiedKeyId(null), 2000);
+  };
 
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -443,6 +487,77 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {statusNotice && (
           <div className="mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium">
             {statusNotice}
+          </div>
+        )}
+      </div>
+
+      {/* API Keys Card (n8n / External Integrations) */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200">
+              <KeyRound className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Claves API de Integración (n8n / Hermes / Webhooks)</h3>
+              <p className="text-xs text-slate-500">
+                Genera llaves <code>x-launchpad-key</code> para que n8n pueda lanzar flujos A2A, guardar correos y consultar vencimientos legales.
+              </p>
+            </div>
+          </div>
+          <span className="text-[11px] font-mono bg-slate-100 text-slate-700 px-2.5 py-1 rounded-full font-bold">
+            {apiKeys.length} clave{apiKeys.length === 1 ? '' : 's'}
+          </span>
+        </div>
+
+        <form onSubmit={handleCreateApiKey} className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            value={newKeyName}
+            onChange={(e) => setNewKeyName(e.target.value)}
+            placeholder="Nombre de clave (ej. n8n Automation)..."
+            className="flex-1 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900"
+          />
+          <button
+            type="submit"
+            disabled={creatingKey}
+            className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{creatingKey ? 'Generando...' : 'Generar Clave API'}</span>
+          </button>
+        </form>
+
+        {apiKeys.length === 0 ? (
+          <p className="text-xs text-slate-400">Aún no has generado claves API externas. Crea una arriba para conectarla a n8n.</p>
+        ) : (
+          <div className="divide-y divide-slate-100 text-xs">
+            {apiKeys.map((k) => (
+              <div key={k.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900">{k.name}</div>
+                  <div className="font-mono text-[11px] text-slate-500 break-all">{k.key}</div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleCopyApiKey(k.id, k.key)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{copiedKeyId === k.id ? 'Copiada' : 'Copiar'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteApiKey(k.id)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                    title="Revocar clave"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>
