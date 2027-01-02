@@ -66,6 +66,46 @@ export const ProcurementView: React.FC = () => {
   const [agent, setAgent] = useState<'marcos' | 'rodrigo'>('marcos');
   const [submitting, setSubmitting] = useState(false);
 
+  // RFQ directo a proveedor con firma Resend
+  const [rfqEmail, setRfqEmail] = useState('');
+  const [rfqSupplierName, setRfqSupplierName] = useState('');
+  const [rfqNotes, setRfqNotes] = useState('');
+  const [rfqSending, setRfqSending] = useState(false);
+  const [rfqNotice, setRfqNotice] = useState<string | null>(null);
+
+  const handleSendRfq = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rfqEmail.trim() || !query.trim()) {
+      setRfqNotice('⚠️ Completa el producto arriba y el correo del proveedor.');
+      return;
+    }
+    setRfqSending(true);
+    setRfqNotice(null);
+    try {
+      const res = await apiFetch('/api/procurement/rfq', {
+        method: 'POST',
+        body: JSON.stringify({
+          supplier_email: rfqEmail.trim(),
+          supplier_name: rfqSupplierName.trim() || undefined,
+          product_query: query.trim(),
+          quantity,
+          notes: rfqNotes.trim() || undefined,
+          agent_profile: agent,
+        }),
+      });
+      const d = await res.json();
+      if (res.ok && d.ok) {
+        setRfqNotice(`✅ RFQ enviado via Resend (${d.resend_id}) con firma de @${agent}`);
+        setRfqEmail('');
+        setRfqNotes('');
+      } else {
+        setRfqNotice(`⚠️ ${d.error || 'Error enviando RFQ'}`);
+      }
+    } finally {
+      setRfqSending(false);
+    }
+  };
+
   const loadOverview = async (overrideEmpId?: number) => {
     try {
       const targetEmp = overrideEmpId ?? idempresa;
@@ -377,6 +417,76 @@ export const ProcurementView: React.FC = () => {
           </div>
         </form>
       </div>
+
+      {/* Direct RFQ to Supplier via Resend with Corporate Signature */}
+      <details className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs text-xs">
+        <summary className="cursor-pointer font-bold text-slate-900 flex items-center justify-between">
+          <span className="inline-flex items-center gap-2">
+            <Send className="w-4 h-4 text-sky-600" />
+            Solicitar Cotización Directa (RFQ) a Proveedor por Correo con Firma (@{agent})
+          </span>
+          <span className="text-[11px] font-mono text-sky-700">Resend @salvathore.lat</span>
+        </summary>
+        <form onSubmit={handleSendRfq} className="mt-3 space-y-2.5 pt-3 border-t border-slate-100">
+          {rfqNotice && (
+            <div className="px-3 py-2 rounded-xl bg-slate-900 text-white font-medium">{rfqNotice}</div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {erp.proveedores && erp.proveedores.length > 0 && (
+              <select
+                value=""
+                onChange={(e) => {
+                  const sup = erp.proveedores?.find((p: any) => String(p.codproveedor) === e.target.value);
+                  if (sup) {
+                    setRfqSupplierName(String(sup.nombre || ''));
+                    if (sup.email) setRfqEmail(String(sup.email));
+                  }
+                }}
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-semibold"
+              >
+                <option value="">Elegir proveedor ERP...</option>
+                {erp.proveedores.map((p: any) => (
+                  <option key={p.codproveedor} value={p.codproveedor}>
+                    {p.nombre} {p.email ? `(${p.email})` : ''}
+                  </option>
+                ))}
+              </select>
+            )}
+            <input
+              type="text"
+              value={rfqSupplierName}
+              onChange={(e) => setRfqSupplierName(e.target.value)}
+              placeholder="Nombre proveedor"
+              className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
+            />
+            <input
+              type="email"
+              required
+              value={rfqEmail}
+              onChange={(e) => setRfqEmail(e.target.value)}
+              placeholder="ventas@proveedor.com *"
+              className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-mono"
+            />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={rfqNotes}
+              onChange={(e) => setRfqNotes(e.target.value)}
+              placeholder={`Notas para RFQ de "${query || 'el producto de arriba'}" (ej. Entrega Santo Domingo, pago crédito 30 días)...`}
+              className="flex-1 min-w-[240px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
+            />
+            <button
+              type="submit"
+              disabled={rfqSending}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold cursor-pointer disabled:opacity-50"
+            >
+              <Send className="w-3.5 h-3.5" />
+              {rfqSending ? 'Enviando...' : 'Enviar RFQ con Firma'}
+            </button>
+          </div>
+        </form>
+      </details>
 
       {/* Procurement Requests List */}
       <div className="space-y-4">

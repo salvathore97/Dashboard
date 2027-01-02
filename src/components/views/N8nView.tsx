@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Workflow, RefreshCw, ExternalLink, Play, Pause, CheckCircle2, XCircle, Clock } from 'lucide-react';
+import { Workflow, RefreshCw, ExternalLink, Play, Pause, CheckCircle2, XCircle, Clock, Zap, AlertTriangle } from 'lucide-react';
 import { apiFetch } from '../../utils/api';
 
 export const N8nView: React.FC = () => {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [triggeringPath, setTriggeringPath] = useState<string | null>(null);
+  const [execFilter, setExecFilter] = useState<'all' | 'error' | 'success'>('all');
+  const [notice, setNotice] = useState<string | null>(null);
 
   const loadOverview = async () => {
     setLoading(true);
@@ -38,6 +41,26 @@ export const N8nView: React.FC = () => {
     }
   };
 
+  const handleTriggerWebhook = async (webhookPath: string, name: string) => {
+    setTriggeringPath(webhookPath);
+    setNotice(null);
+    try {
+      const res = await apiFetch('/api/n8n/trigger', {
+        method: 'POST',
+        body: JSON.stringify({ webhookPath }),
+      });
+      const d = await res.json();
+      if (res.ok) {
+        setNotice(`✅ Ejecutado "${name}" (/webhook/${webhookPath})`);
+        await loadOverview();
+      } else {
+        setNotice(`⚠️ ${d.error || 'Error ejecutando webhook'}`);
+      }
+    } finally {
+      setTriggeringPath(null);
+    }
+  };
+
   if (loading && !data) {
     return (
       <div className="py-20 flex flex-col items-center justify-center text-slate-500 text-xs">
@@ -57,6 +80,18 @@ export const N8nView: React.FC = () => {
 
   const workflows = data.workflows || [];
   const executions = data.executions || [];
+  const filteredExecutions = executions.filter((ex: any) =>
+    execFilter === 'all' ? true : ex.status === execFilter
+  );
+
+  // Detectar workflows con 2+ errores consecutivos recientes
+  const consecutiveErrorWfIds = new Set<string>();
+  for (const w of workflows) {
+    const wfExecs = executions.filter((e: any) => e.workflowId === w.id).slice(0, 2);
+    if (wfExecs.length >= 2 && wfExecs.every((e: any) => e.status === 'error')) {
+      consecutiveErrorWfIds.add(w.id);
+    }
+  }
 
   return (
     <div className="space-y-6 pb-20 md:pb-0">
@@ -91,10 +126,19 @@ export const N8nView: React.FC = () => {
         </div>
       </div>
 
+      {/* Notice */}
+      {notice && (
+        <div className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-medium">
+          {notice}
+        </div>
+      )}
+
       {/* Workflows */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {workflows.map((w: any) => (
-          <div key={w.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex items-center justify-between gap-3">
+        {workflows.map((w: any) => {
+          const hasFailureAlert = consecutiveErrorWfIds.has(w.id);
+          return (
+          <div key={w.id} className={`bg-white rounded-2xl border p-4 shadow-xs flex items-center justify-between gap-3 ${hasFailureAlert ? 'border-rose-300 bg-rose-50/40' : 'border-slate-200'}`}>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span
@@ -103,13 +147,31 @@ export const N8nView: React.FC = () => {
                   }`}
                 />
                 <h3 className="text-sm font-bold text-slate-900 truncate">{w.name}</h3>
+                {hasFailureAlert && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold shrink-0">
+                    <AlertTriangle className="w-3 h-3" /> 2+ fallos
+                  </span>
+                )}
               </div>
               <p className="text-[11px] font-mono text-slate-500 mt-1">
                 ID: {w.id} · {w.nodesCount} nodos · {w.active ? 'Activo' : 'Pausado'}
+                {w.webhookPath ? ` · /${w.webhookPath}` : ''}
               </p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              {w.webhookPath && w.active && (
+                <button
+                  type="button"
+                  onClick={() => handleTriggerWebhook(w.webhookPath, w.name)}
+                  disabled={triggeringPath === w.webhookPath}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                  title="Disparar webhook ahora"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>{triggeringPath === w.webhookPath ? '...' : 'Ejecutar'}</span>
+                </button>
+              )}
               <button
                 onClick={() => handleToggle(w.id, !w.active)}
                 disabled={togglingId === w.id}
@@ -135,7 +197,8 @@ export const N8nView: React.FC = () => {
               )}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Cloudflare Email Worker + Resend Integration Guide */}
@@ -177,12 +240,28 @@ export const N8nView: React.FC = () => {
 
       {/* Recent Executions */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
-        <h3 className="text-sm font-bold text-slate-900">Ejecuciones Recientes</h3>
-        {executions.length === 0 ? (
-          <p className="text-xs text-slate-500">Sin ejecuciones recientes registradas.</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-slate-900">Ejecuciones Recientes</h3>
+          <div className="flex items-center gap-1.5 text-[11px]">
+            {(['all', 'error', 'success'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setExecFilter(f)}
+                className={`px-2.5 py-1 rounded-lg font-bold capitalize ${
+                  execFilter === f ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {f === 'all' ? 'Todas' : f === 'error' ? 'Errores' : 'Exitosas'}
+              </button>
+            ))}
+          </div>
+        </div>
+        {filteredExecutions.length === 0 ? (
+          <p className="text-xs text-slate-500">Sin ejecuciones para este filtro.</p>
         ) : (
           <div className="divide-y divide-slate-100 text-xs">
-            {executions.map((ex: any) => {
+            {filteredExecutions.map((ex: any) => {
               const wfName = workflows.find((w: any) => w.id === ex.workflowId)?.name || ex.workflowId;
               const isOk = ex.status === 'success';
               const isErr = ex.status === 'error';

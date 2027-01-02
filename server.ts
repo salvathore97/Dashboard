@@ -42,7 +42,31 @@ import {
   deleteProcurementRequest,
   fetchErpLowStockProducts,
 } from './server/procurement.js';
-import { getN8nOverview, toggleN8nWorkflow } from './server/n8n.js';
+import { getN8nOverview, toggleN8nWorkflow, triggerN8nWebhook } from './server/n8n.js';
+import {
+  listSalesQuotes,
+  createSalesQuote,
+  sendSalesQuoteViaResend,
+  updateSalesQuoteStatus,
+  getFollowUpDueQuotes,
+  markQuoteFollowUp,
+  deleteSalesQuote,
+  listMarketingContent,
+  createMarketingContent,
+  updateMarketingContent,
+  generateMarketingPack,
+  deleteMarketingContent,
+  listSubscriptions,
+  upsertSubscription,
+  deleteSubscription,
+  getUpcomingSubscriptions,
+  getAdminFinancialSummary,
+  LEGAL_RD_TEMPLATES,
+  extractDocumentText,
+  sendProcurementRfqEmail,
+  executeQuickApprovalToken,
+  getSystemsOverviewWithHealth,
+} from './server/departments-ops.js';
 import {
   listDepartmentPolicies,
   updateDepartmentPolicy,
@@ -71,6 +95,7 @@ import {
   deleteEmailMessage,
   getResendMeta,
   listEmailSignatures,
+  getEmailSignature,
   updateEmailSignature,
   renderEmailSignatureHtml,
 } from './server/email.js';
@@ -89,7 +114,7 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '8mb' }));
 
 // Initialize SQLite database
 await db.init();
@@ -852,6 +877,197 @@ app.post('/api/n8n/workflows/:id/toggle', requireAuth, requireAdmin, async (req:
   }
 });
 
+app.post('/api/n8n/trigger', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const webhookPath = String(req.body?.webhookPath || '').trim();
+    if (!webhookPath) {
+      res.status(400).json({ error: 'webhookPath es obligatorio' });
+      return;
+    }
+    const result = await triggerN8nWebhook(webhookPath, req.body?.payload || {}, req.authUser?.username || 'admin');
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error al disparar webhook n8n' });
+  }
+});
+
+// ==================== DEPARTAMENTOS OPERATIVOS ====================
+app.post('/api/procurement/rfq', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { supplier_email, supplier_name, product_query, quantity, notes, agent_profile } = req.body || {};
+    if (!supplier_email || !product_query) {
+      res.status(400).json({ error: 'Correo del proveedor y producto son obligatorios' });
+      return;
+    }
+    const result = await sendProcurementRfqEmail({
+      supplier_email: String(supplier_email),
+      supplier_name: supplier_name ? String(supplier_name) : undefined,
+      product_query: String(product_query),
+      quantity: Math.max(1, Number(quantity || 1)),
+      notes: notes ? String(notes) : undefined,
+      agent_profile: agent_profile ? String(agent_profile) : 'marcos',
+      actor: req.authUser?.username || 'admin',
+    });
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error enviando RFQ' });
+  }
+});
+
+// 02. Ventas (Cotizador ERP + Resend)
+app.get('/api/sales/overview', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const idempresa = req.query.idempresa ? Number(req.query.idempresa) : undefined;
+    const erp = await fetchErpLowStockProducts(idempresa).catch(() => ({ configured: false, products: [], empresas: [] }));
+    res.json({
+      success: true,
+      quotes: listSalesQuotes(35),
+      erp,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error cargando módulo de Ventas' });
+  }
+});
+
+app.post('/api/sales/quotes', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { client_name, client_email, client_rnc, items, margin_pct, apply_itbis, notes, agent_profile } = req.body || {};
+    if (!client_name || !client_email || !Array.isArray(items) || items.length === 0) {
+      res.status(400).json({ error: 'Cliente, correo y al menos 1 ítem son obligatorios' });
+      return;
+    }
+    const quote = createSalesQuote(
+      { client_name, client_email, client_rnc, items, margin_pct, apply_itbis, notes, agent_profile },
+      req.authUser?.username || 'admin'
+    );
+    res.status(201).json({ success: true, quote });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error creando cotización' });
+  }
+});
+
+app.post('/api/sales/quotes/:id/send', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const result = await sendSalesQuoteViaResend(req.params.id, req.authUser?.username || 'admin');
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error enviando cotización' });
+  }
+});
+
+app.put('/api/sales/quotes/:id/status', requireAuth, (req: Request, res: Response) => {
+  const status = req.body?.status;
+  if (!['draft', 'sent', 'accepted', 'expired'].includes(status)) {
+    res.status(400).json({ error: 'Estado inválido' });
+    return;
+  }
+  const updated = updateSalesQuoteStatus(req.params.id, status);
+  res.json({ success: true, quote: updated });
+});
+
+app.delete('/api/sales/quotes/:id', requireAuth, (req: Request, res: Response) => {
+  deleteSalesQuote(req.params.id);
+  res.json({ success: true });
+});
+
+// 03. Comercial y Marketing
+app.get('/api/marketing/content', requireAuth, (_req: Request, res: Response) => {
+  res.json({ success: true, items: listMarketingContent(40) });
+});
+
+app.post('/api/marketing/content', requireAuth, (req: Request, res: Response) => {
+  try {
+    const { title, channel, status, content_body, hooks, agent_profile, scheduled_for } = req.body || {};
+    if (!title || !content_body) {
+      res.status(400).json({ error: 'Título y contenido son obligatorios' });
+      return;
+    }
+    const item = createMarketingContent({ title, channel, status, content_body, hooks, agent_profile, scheduled_for });
+    res.status(201).json({ success: true, item });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error guardando contenido' });
+  }
+});
+
+app.post('/api/marketing/generate', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const { topic, channel, agent_profile } = req.body || {};
+    if (!topic) {
+      res.status(400).json({ error: 'Indica el tema o campaña a generar' });
+      return;
+    }
+    const item = await generateMarketingPack(String(topic), channel || 'ghost', agent_profile || 'steven');
+    res.status(201).json({ success: true, item });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error generando paquete editorial' });
+  }
+});
+
+app.put('/api/marketing/content/:id', requireAuth, (req: Request, res: Response) => {
+  const updated = updateMarketingContent(req.params.id, req.body || {});
+  res.json({ success: true, item: updated });
+});
+
+app.delete('/api/marketing/content/:id', requireAuth, (req: Request, res: Response) => {
+  deleteMarketingContent(req.params.id);
+  res.json({ success: true });
+});
+
+// 04. Sistemas
+app.get('/api/systems/health-overview', requireAuth, async (_req: Request, res: Response) => {
+  try {
+    const overview = await getSystemsOverviewWithHealth();
+    res.json({ success: true, ...overview });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error consultando salud de sistemas' });
+  }
+});
+
+// 05. Administración (SaaS + Finanzas ERP)
+app.get('/api/admin/financial-overview', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const idempresa = req.query.idempresa ? Number(req.query.idempresa) : undefined;
+    const summary = await getAdminFinancialSummary(idempresa);
+    res.json({ success: true, ...summary });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error cargando finanzas administrativas' });
+  }
+});
+
+app.post('/api/admin/subscriptions', requireAuth, requireAdmin, (req: Request, res: Response) => {
+  try {
+    const { id, name, provider, category, billing_cycle, amount_usd, renewal_date, auto_renew, notes, active } = req.body || {};
+    if (!name || !provider || !renewal_date) {
+      res.status(400).json({ error: 'Nombre, proveedor y fecha de renovación son obligatorios' });
+      return;
+    }
+    const sub = upsertSubscription({ id, name, provider, category, billing_cycle, amount_usd, renewal_date, auto_renew, notes, active });
+    res.json({ success: true, subscription: sub });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error guardando suscripción' });
+  }
+});
+
+app.delete('/api/admin/subscriptions/:id', requireAuth, requireAdmin, (req: Request, res: Response) => {
+  deleteSubscription(req.params.id);
+  res.json({ success: true });
+});
+
+// Aprobación rápida firmada desde alertas n8n (sin sesión previa, validada por token único de 72h)
+app.get('/api/public/quick-approve', async (req: Request, res: Response) => {
+  const token = String(req.query.token || '').trim();
+  const out = await executeQuickApprovalToken(token);
+  res.status(out.ok ? 200 : 400).setHeader('Content-Type', 'text/html; charset=utf-8').send(out.html);
+});
+
 // ==================== PROCUREMENT (APIFY + HERMES + ERP) ====================
 app.get('/api/procurement/overview', requireAuth, async (req: Request, res: Response) => {
   try {
@@ -1153,6 +1369,34 @@ app.post('/api/enterprise/legal/precheck', requireAuth, (req: Request, res: Resp
     return;
   }
   res.json({ success: true, ...runPreReviewChecklistRD(text) });
+});
+
+app.get('/api/enterprise/legal/templates', requireAuth, (_req: Request, res: Response) => {
+  res.json({ success: true, templates: LEGAL_RD_TEMPLATES });
+});
+
+app.post('/api/enterprise/legal/extract-file', requireAuth, (req: Request, res: Response) => {
+  try {
+    const { filename, dataBase64 } = req.body || {};
+    if (!filename || !dataBase64) {
+      res.status(400).json({ error: 'Archivo o contenido vacío' });
+      return;
+    }
+    const buffer = Buffer.from(String(dataBase64), 'base64');
+    const extracted = extractDocumentText(buffer, String(filename));
+    if (!extracted.ok) {
+      res.status(400).json({ error: extracted.error || 'No se pudo extraer texto del documento' });
+      return;
+    }
+    res.json({
+      success: true,
+      format: extracted.format,
+      text: extracted.text,
+      precheck: runPreReviewChecklistRD(extracted.text),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Error procesando archivo legal' });
+  }
 });
 
 // ==================== CORREO & BORRADORES (RESEND + AGENTES) ====================
@@ -1697,6 +1941,74 @@ const registerExternalRoutes = (prefix: string) => {
       autoDraft: true,
     });
     res.status(201).json({ success: true, email: created });
+  });
+
+  app.get(`${prefix}/email/signatures/:profile/html`, requireApiKey, (req: Request, res: Response) => {
+    const sig = getEmailSignature(req.params.profile) || getEmailSignature('sofia');
+    if (!sig) {
+      res.status(404).json({ error: 'Firma no encontrada' });
+      return;
+    }
+    res.json({ success: true, signature: sig, html: renderEmailSignatureHtml(sig) });
+  });
+
+  app.get(`${prefix}/database/download`, requireApiKey, (_req: Request, res: Response) => {
+    db.persist();
+    const raw = db.getRawDb();
+    if (!raw) {
+      res.status(500).json({ error: 'Base de datos no disponible' });
+      return;
+    }
+    const bytes = raw.export();
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/x-sqlite3');
+    res.setHeader('Content-Disposition', `attachment; filename="launchpad-backup-${stamp}.sqlite"`);
+    res.send(Buffer.from(bytes));
+  });
+
+  app.get(`${prefix}/sales/quotes/followups`, requireApiKey, (req: Request, res: Response) => {
+    const minDays = req.query.days ? Number(req.query.days) : 3;
+    const due = getFollowUpDueQuotes(minDays);
+    res.json({ success: true, count: due.length, quotes: due });
+  });
+
+  app.post(`${prefix}/sales/quotes/:id/followup-sent`, requireApiKey, (req: Request, res: Response) => {
+    const updated = markQuoteFollowUp(req.params.id);
+    res.json({ success: true, quote: updated });
+  });
+
+  app.get(`${prefix}/admin/subscriptions/upcoming`, requireApiKey, (req: Request, res: Response) => {
+    const days = req.query.days ? Number(req.query.days) : 7;
+    const upcoming = getUpcomingSubscriptions(days);
+    res.json({ success: true, count: upcoming.length, subscriptions: upcoming });
+  });
+
+  app.post(`${prefix}/marketing/content`, requireApiKey, (req: Request, res: Response) => {
+    const { title, channel, status, content_body, hooks, agent_profile, ghost_post_url } = req.body || {};
+    if (!title || !content_body) {
+      res.status(400).json({ error: 'title y content_body son obligatorios' });
+      return;
+    }
+    const item = createMarketingContent({ title, channel, status, content_body, hooks, agent_profile, ghost_post_url });
+    res.status(201).json({ success: true, item });
+  });
+
+  app.post(`${prefix}/leads/inbound`, requireApiKey, (req: Request, res: Response) => {
+    const { name, email, phone, company, message, source } = req.body || {};
+    if (!email && !message) {
+      res.status(400).json({ error: 'email o message son obligatorios' });
+      return;
+    }
+    const emailRecord = createInboundEmailMessage({
+      from_email: String(email || 'lead@salvathore.site'),
+      to_email: 'ventas@salvathore.lat',
+      subject: `Nuevo Lead Web (${source || 'salvathore.site'}): ${name || company || email}`,
+      body_text: `Nombre: ${name || 'N/A'}\nEmpresa: ${company || 'N/A'}\nTeléfono: ${phone || 'N/A'}\nEmail: ${email || 'N/A'}\n\nMensaje:\n${message || ''}`,
+      direction: 'inbound',
+      agent_profile: 'valeria',
+      autoDraft: true,
+    });
+    res.status(201).json({ success: true, email: emailRecord });
   });
 };
 

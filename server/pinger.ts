@@ -109,6 +109,40 @@ async function getSslInfo(targetUrl: string): Promise<{ daysRemaining: number; e
   }
 }
 
+const alertCooldownMap = new Map<string, number>();
+
+async function maybeNotifyN8nSystemAlert(service: ServiceRecord, reason: 'offline' | 'ssl_expiring', details: string) {
+  const key = `${service.id}:${reason}`;
+  const now = Date.now();
+  const last = alertCooldownMap.get(key) || 0;
+  if (now - last < 6 * 3600_000) return; // Máximo 1 alerta cada 6h por servicio/motivo
+  alertCooldownMap.set(key, now);
+
+  try {
+    const rawDb = db.getRawDb();
+    if (!rawDb) return;
+    const res = rawDb.exec(`SELECT base_url FROM connections_vault WHERE type = 'n8n' AND enabled = 1 LIMIT 1`);
+    const n8nBase = String(res[0]?.values[0]?.[0] || process.env.N8N_URL || '').replace(/\/+$/, '');
+    if (!n8nBase) return;
+
+    await fetch(`${n8nBase}/webhook/systems-incident-alert`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(4000),
+      body: JSON.stringify({
+        service_id: service.id,
+        service_name: service.name,
+        service_url: service.url,
+        reason,
+        details,
+        timestamp: new Date().toISOString(),
+      }),
+    }).catch(() => {});
+  } catch {
+    /* non-blocking */
+  }
+}
+
 export async function pingService(service: ServiceRecord, persistImmediately = true): Promise<PingResult> {
   const startTime = performance.now();
   const timestamp = new Date().toISOString();
@@ -170,6 +204,13 @@ export async function pingService(service: ServiceRecord, persistImmediately = t
       persistImmediately
     );
 
+    if (typeof result.sslDaysRemaining === 'number' && result.sslDaysRemaining >= 0 && result.sslDaysRemaining <= 15) {
+      void maybeNotifyN8nSystemAlert(service, 'ssl_expiring', `Certificado SSL vence en ${result.sslDaysRemaining} día(s).`);
+    }
+    if (result.status === 'offline') {
+      void maybeNotifyN8nSystemAlert(service, 'offline', `HTTP ${result.statusCode} · ${result.responseTimeMs}ms`);
+    }
+
     return result;
   } catch (err: any) {
     clearTimeout(timeoutId);
@@ -197,6 +238,8 @@ export async function pingService(service: ServiceRecord, persistImmediately = t
       },
       persistImmediately
     );
+
+    void maybeNotifyN8nSystemAlert(service, 'offline', result.errorMessage || `HTTP ${result.statusCode}`);
 
     return result;
   }

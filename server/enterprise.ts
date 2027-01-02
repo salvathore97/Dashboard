@@ -1289,6 +1289,25 @@ export async function notifyN8nApprovalNeeded(payload: {
     const baseUrl = String(res[0]?.values[0]?.[0] || process.env.N8N_URL || '').replace(/\/+$/, '');
     if (!baseUrl) return;
 
+    const kind = payload.event.includes('procurement') ? 'procurement' : payload.event.includes('quote') ? 'quote' : 'workflow';
+    const now = new Date().toISOString();
+    const exp = new Date(Date.now() + 72 * 3600_000).toISOString();
+    const approveTok = `ap_${crypto.randomBytes(16).toString('hex')}`;
+    const rejectTok = `rj_${crypto.randomBytes(16).toString('hex')}`;
+    try {
+      rawDb.run(
+        `INSERT INTO approval_tokens (token, kind, target_id, action, expires_at, used_at, created_at) VALUES (?, ?, ?, 'approve', ?, '', ?)`,
+        [approveTok, kind, payload.id, exp, now]
+      );
+      rawDb.run(
+        `INSERT INTO approval_tokens (token, kind, target_id, action, expires_at, used_at, created_at) VALUES (?, ?, ?, 'reject', ?, '', ?)`,
+        [rejectTok, kind, payload.id, exp, now]
+      );
+      db.persist();
+    } catch {
+      /* ignore if table pending migration */
+    }
+
     await fetch(`${baseUrl}/webhook/launchpad-approval`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1296,7 +1315,9 @@ export async function notifyN8nApprovalNeeded(payload: {
       body: JSON.stringify({
         ...payload,
         dashboard_url: 'https://dashboard.salvathore.lat',
-        timestamp: new Date().toISOString(),
+        approve_url: `https://dashboard.salvathore.lat/api/public/quick-approve?token=${approveTok}`,
+        reject_url: `https://dashboard.salvathore.lat/api/public/quick-approve?token=${rejectTok}`,
+        timestamp: now,
       }),
     }).catch(() => {});
   } catch {

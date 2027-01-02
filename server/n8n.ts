@@ -55,21 +55,31 @@ export async function getN8nOverview() {
   return {
     configured: true,
     baseUrl: cfg.baseUrl,
-    workflows: workflows.map((w: any) => ({
-      id: w.id,
-      name: w.name,
-      active: Boolean(w.active),
-      updatedAt: w.updatedAt,
-      nodesCount: Array.isArray(w.nodes) ? w.nodes.length : 0,
-    })),
-    executions: executions.map((e: any) => ({
-      id: e.id,
-      workflowId: e.workflowId,
-      status: e.status,
-      mode: e.mode,
-      startedAt: e.startedAt,
-      stoppedAt: e.stoppedAt,
-    })),
+    workflows: workflows.map((w: any) => {
+      const nodes = Array.isArray(w.nodes) ? w.nodes : [];
+      const webhookNode = nodes.find((n: any) => String(n?.type || '').toLowerCase().includes('webhook'));
+      const webhookPath = webhookNode?.parameters?.path ? String(webhookNode.parameters.path).replace(/^\/+/, '') : null;
+      return {
+        id: w.id,
+        name: w.name,
+        active: Boolean(w.active),
+        updatedAt: w.updatedAt,
+        nodesCount: nodes.length,
+        webhookPath,
+      };
+    }),
+    executions: executions.map((e: any) => {
+      const wf = workflows.find((w: any) => w.id === e.workflowId);
+      return {
+        id: e.id,
+        workflowId: e.workflowId,
+        workflowName: wf?.name || e.workflowId,
+        status: e.status,
+        mode: e.mode,
+        startedAt: e.startedAt,
+        stoppedAt: e.stoppedAt,
+      };
+    }),
   };
 }
 
@@ -80,4 +90,33 @@ export async function toggleN8nWorkflow(id: string, active: boolean, username: s
   });
   db.logAudit('N8N_WORKFLOW_TOGGLE', `${username} ${active ? 'activó' : 'pausó'} workflow n8n ${id}`);
   return result;
+}
+
+export async function triggerN8nWebhook(webhookPath: string, payload: Record<string, any> = {}, username = 'admin') {
+  const cfg = getN8nConfig();
+  if (!cfg) throw new Error('n8n no configurado en Bóveda & Conexiones');
+  const cleanPath = webhookPath.replace(/^\/+/, '');
+  const res = await fetch(`${cfg.baseUrl}/webhook/${cleanPath}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(12000),
+    body: JSON.stringify({
+      triggered_by: username,
+      source: 'launchpad_dashboard',
+      timestamp: new Date().toISOString(),
+      ...payload,
+    }),
+  });
+  const text = await res.text().catch(() => '');
+  let data: any = text;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    /* keep text */
+  }
+  db.logAudit('N8N_WEBHOOK_TRIGGERED', `${username} disparó webhook /webhook/${cleanPath} (HTTP ${res.status})`);
+  if (!res.ok) {
+    throw new Error(`Webhook HTTP ${res.status}: ${String(text).slice(0, 140)}`);
+  }
+  return { ok: true, status: res.status, response: data };
 }

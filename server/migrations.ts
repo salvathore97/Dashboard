@@ -444,6 +444,80 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 18,
+    name: '018_department_ops_and_approvals',
+    up: (db: SqlDatabase) => {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS saas_subscriptions (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          provider TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'Infra',
+          billing_cycle TEXT NOT NULL DEFAULT 'monthly',
+          amount_usd REAL NOT NULL DEFAULT 0,
+          renewal_date TEXT NOT NULL,
+          auto_renew INTEGER NOT NULL DEFAULT 1,
+          notes TEXT DEFAULT '',
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+
+      db.run(`
+        CREATE TABLE IF NOT EXISTS sales_quotes (
+          id TEXT PRIMARY KEY,
+          quote_number TEXT NOT NULL,
+          client_name TEXT NOT NULL,
+          client_email TEXT NOT NULL,
+          client_rnc TEXT DEFAULT '',
+          items_json TEXT NOT NULL DEFAULT '[]',
+          subtotal REAL NOT NULL DEFAULT 0,
+          itbis REAL NOT NULL DEFAULT 0,
+          total REAL NOT NULL DEFAULT 0,
+          margin_pct REAL NOT NULL DEFAULT 30,
+          notes TEXT DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'draft',
+          agent_profile TEXT NOT NULL DEFAULT 'valeria',
+          email_sent_at TEXT DEFAULT '',
+          follow_up_count INTEGER NOT NULL DEFAULT 0,
+          last_follow_up_at TEXT DEFAULT '',
+          created_by TEXT DEFAULT 'admin',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+
+      db.run(`
+        CREATE TABLE IF NOT EXISTS marketing_content (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          channel TEXT NOT NULL DEFAULT 'ghost',
+          status TEXT NOT NULL DEFAULT 'draft',
+          content_body TEXT NOT NULL DEFAULT '',
+          hooks_json TEXT NOT NULL DEFAULT '[]',
+          agent_profile TEXT NOT NULL DEFAULT 'steven',
+          ghost_post_url TEXT DEFAULT '',
+          scheduled_for TEXT DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+
+      db.run(`
+        CREATE TABLE IF NOT EXISTS approval_tokens (
+          token TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          target_id TEXT NOT NULL,
+          action TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          used_at TEXT DEFAULT '',
+          created_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 /**

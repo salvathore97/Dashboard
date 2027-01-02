@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { ServiceItem, SidebarTab } from '../../types';
 import { apiFetch } from '../../utils/api';
+import { DepartmentOpsPanel } from './DepartmentOpsPanel';
 
 type DeptTabKey =
   | 'dept_sales'
@@ -860,6 +861,13 @@ export const DepartmentView: React.FC<DepartmentViewProps> = ({ department, serv
           )}
         </div>
       </div>
+
+      {/* Operational Tools per Department */}
+      <DepartmentOpsPanel
+        policyId={cfg.policyId}
+        onSendToAgentChat={(prompt) => handleRunAgent(prompt)}
+        onNavigateTab={onNavigateTab}
+      />
 
       {/* Legal RD Specific Tools: 0-Token Pre-Review + Radar Vencimientos */}
       {cfg.policyId === 'dept_legal' && (

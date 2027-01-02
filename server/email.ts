@@ -353,6 +353,7 @@ export async function sendEmailViaResend(
     to_email: string;
     subject: string;
     body_text: string;
+    html_body?: string;
     agent_profile?: string;
     include_signature?: boolean;
   },
@@ -384,10 +385,12 @@ export async function sendEmailViaResend(
     const sigHtml = useSig && sig ? renderEmailSignatureHtml(sig) : '';
     const sigText = useSig && sig ? `\n\n--\n${sig.full_name}\n${sig.title}\nE-mail: ${sig.email} | Tel: ${sig.phone} | Web: ${sig.website}\n${sig.company_note}` : '';
 
-    const html = `<div style="font-family:Arial,Helvetica,sans-serif;line-height:1.6;color:#0f172a;max-width:640px">${textBody
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/\n/g, '<br/>')}${sigHtml}</div>`;
+    const html = payload.html_body
+      ? `${payload.html_body}${sigHtml}`
+      : `<div style="font-family:Arial,Helvetica,sans-serif;line-height:1.6;color:#0f172a;max-width:640px">${textBody
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/\n/g, '<br/>')}${sigHtml}</div>`;
 
     const res = await fetch(`${apiBase}/emails`, {
       method: 'POST',
